@@ -22,7 +22,7 @@ internal sealed class LogEventQueue
         }
     }
 
-    internal void Enqueue(LogEvent logEvent, int maxQueue)
+    internal void Enqueue(in LogEvent logEvent, int maxQueue)
     {
         lock (this.syncObject)
         {

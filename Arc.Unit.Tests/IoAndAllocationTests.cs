@@ -106,6 +106,8 @@ public class IoAndAllocationTests
         {
             Console.SetOut(output);
             var service = new ConsoleService();
+            service.Write("plain");
+            Assert.Equal("plain", output.ToString());
             service.Write("text", ConsoleColor.Red);
             Assert.Contains("[", output.ToString());
             output.GetStringBuilder().Clear();
@@ -118,11 +120,54 @@ public class IoAndAllocationTests
             service.WriteLine(new string('x', 20_000), ConsoleColor.Green);
             Console.SetOut(new FailingWriter());
             service.WriteLine("ignored");
+            if (Console.IsInputRedirected)
+            {// Not supported, but the exceptions are ignored.
+                Assert.False(service.KeyAvailable);
+                Assert.Equal(default, service.ReadKey(true));
+            }
         }
         finally
         {
             Console.SetOut(original);
         }
+    }
+
+    [Fact]
+    public void ConsoleSequences()
+    {
+        const string Escape = "\u001b[";
+        var newLine = Environment.NewLine;
+        Assert.Equal(newLine, ConsoleHelper.NewLineSpan);
+        Assert.Equal(Escape + "K", ConsoleHelper.EraseToEndOfLineSpan);
+        Assert.Equal(Escape + "K" + newLine, ConsoleHelper.EraseToEndOfLineAndNewLineSpan);
+        Assert.Equal(Escape + "2K", ConsoleHelper.EraseEntireLineSpan);
+        Assert.Equal(Escape + "2K" + newLine, ConsoleHelper.EraseEntireLineAndNewLineSpan);
+        Assert.Equal(Escape + "0m", ConsoleHelper.ResetAttributesSpan);
+        Assert.Equal(Escape + "s", ConsoleHelper.SaveCursorSpan);
+        Assert.Equal(Escape + "u", ConsoleHelper.RestoreCursorSpan);
+        Assert.Equal(Escape + "?25l", ConsoleHelper.HideCursorSpan);
+        Assert.Equal(Escape + "?25h", ConsoleHelper.ShowCursorSpan);
+        Assert.Equal(Escape, ConsoleHelper.CursorPositionPrefixSpan);
+        Assert.Equal(Escape + "0;0H", ConsoleHelper.MoveCursorHomeSpan);
+    }
+
+    [Theory]
+    [InlineData(30, ConsoleColor.Black, ConsoleColor.DarkGray)]
+    [InlineData(31, ConsoleColor.DarkRed, ConsoleColor.Red)]
+    [InlineData(32, ConsoleColor.DarkGreen, ConsoleColor.Green)]
+    [InlineData(33, ConsoleColor.DarkYellow, ConsoleColor.Yellow)]
+    [InlineData(34, ConsoleColor.DarkBlue, ConsoleColor.Blue)]
+    [InlineData(35, ConsoleColor.DarkMagenta, ConsoleColor.Magenta)]
+    [InlineData(36, ConsoleColor.DarkCyan, ConsoleColor.Cyan)]
+    [InlineData(37, ConsoleColor.Gray, ConsoleColor.White)]
+    public void ForegroundColorDependsOnBrightness(int code, ConsoleColor normal, ConsoleColor bright)
+    {
+        Assert.True(ConsoleHelper.TryGetForegroundColor(code, false, out var color));
+        Assert.Equal(normal, color);
+        Assert.True(ConsoleHelper.TryGetForegroundColor(code, true, out color));
+        Assert.Equal(bright, color);
+        Assert.True(ConsoleHelper.TryGetForegroundColor(code + 60, false, out color)); // 90-97: Always bright
+        Assert.Equal(bright, color);
     }
 
     [Theory]
@@ -172,6 +217,15 @@ public class IoAndAllocationTests
             Assert.True(await PathHelper.TryAppendAllBytesAsync(file, new byte[] { 1, 2 }));
             Assert.True(await PathHelper.TryAppendAllBytesAsync(file, new ReadOnlyMemory<byte>([3, 4])));
             Assert.Equal(new byte[] { 1, 2, 3, 4 }, await File.ReadAllBytesAsync(file));
+            if (OperatingSystem.IsWindows())
+            {// The file can be opened, but the locked range beyond the end cannot be written.
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                stream.Lock(stream.Length, 10);
+                Assert.False(await PathHelper.TryAppendAllBytesAsync(file, new byte[] { 5 }));
+                stream.Unlock(stream.Length, 10);
+                Assert.Equal(4, stream.Length);
+            }
+
             Assert.False(await PathHelper.TryAppendAllBytesAsync(directory.FullName, Array.Empty<byte>()));
             await Assert.ThrowsAsync<OperationCanceledException>(() => PathHelper.TryAppendAllBytesAsync(file, Array.Empty<byte>(), new CancellationToken(true)));
             Assert.Null(PathHelper.TryCreateDirectory(file));
@@ -186,6 +240,72 @@ public class IoAndAllocationTests
         {
             directory.Delete(true);
         }
+    }
+
+    [Fact]
+    public void ContainerIsDetectedByEnvironmentVariable()
+    {
+        const string Name = "DOTNET_RUNNING_IN_CONTAINER";
+        var original = Environment.GetEnvironmentVariable(Name);
+        try
+        {
+            Environment.SetEnvironmentVariable(Name, "TRUE");
+            Assert.True(PathHelper.GetRunningInContainer());
+            Environment.SetEnvironmentVariable(Name, null);
+            Assert.Equal(File.Exists("/.dockerenv"), PathHelper.GetRunningInContainer());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Name, original);
+        }
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(1_000)]
+    [InlineData(20_000)]
+    [InlineData(30)]
+    public void ConsoleLineMatchesFormattedText(int length)
+    {// The length exceeds the capacity of the cached buffer.
+        var console = new CaptureConsole();
+        var formatter = new SimpleLogFormatter(new(true) { TimestampFormat = null });
+        for (var i = 0; i < 3; i++)
+        {
+            var log = new LogEvent(null!, typeof(IoAndAllocationTests), LogLevel.Information, i, new string('x', length));
+            formatter.FormatAndWriteLine(console, in log);
+            Assert.Equal(formatter.Format(log), console.Lines[i]);
+        }
+    }
+
+    [Fact]
+    public void WarmLoggingPathDoesNotAllocate()
+    {
+        using var unit = new TestUnitScope(new UnitBuilder().Configure(c =>
+        {
+            c.Services.AddSingleton<IConsoleService, EmptyConsoleService>();
+            c.ClearLogOutputResolvers();
+            c.AddLogOutputResolver(x =>
+            {
+                if (x.LogLevel == LogLevel.Information)
+                {
+                    x.SetOutput<ConsoleLogOutput>();
+                }
+                else if (x.LogLevel == LogLevel.Warning)
+                {
+                    x.SetOutput<MemoryLogOutput>();
+                }
+            });
+        }).PostConfigure(c => c.SetOptions(new MemoryLogOutputOptions { MaxRetainedBytes = 1_000 })));
+        var service = unit.Context.ServiceProvider.GetRequiredService<ILogService>();
+        var typed = service.GetLogger<IoAndAllocationTests>();
+        var runtime = service.GetLogger(typeof(IoAndAllocationTests));
+        AssertNoAllocation(() =>
+        {
+            typed.GetWriter()?.Write("console", 42);
+            typed.GetWriter(LogLevel.Warning)?.Write("memory", 42);
+            runtime.GetWriter(LogLevel.Warning)?.Write("memory");
+            service.GetWriter<IoAndAllocationTests>(LogLevel.Debug)?.Write("disabled");
+        });
     }
 
     [Fact]
@@ -227,6 +347,24 @@ public class IoAndAllocationTests
         }
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    internal static void AssertNoAllocation(Action action)
+    {
+        var allocated = long.MaxValue;
+        for (var i = 0; i < 200 && allocated != 0; i++)
+        {
+            Thread.Sleep(i == 0 ? 0 : 20); // The code may box values until the tiered JIT replaces it with the optimized one in the background.
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var j = 0; j < 1_000; j++)
+            {
+                action();
+            }
+
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Assert.Equal(0, allocated);
     }
 
     private sealed class CaptureConsole : IConsoleService

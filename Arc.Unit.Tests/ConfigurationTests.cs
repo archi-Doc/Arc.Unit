@@ -56,6 +56,52 @@ public class ConfigurationTests
     }
 
     [Fact]
+    public void CustomContextCanRequestAnotherCustomContext()
+    {
+        using var unit = new TestUnitScope(new UnitBuilder().Configure(c => c.GetCustomContext<OuterContext>()));
+        Assert.NotNull(unit.Context.ServiceProvider.GetService<Registered>()); // Registered by CustomContext, which OuterContext requested.
+    }
+
+    [Fact]
+    public void DerivedBuilderConfigurationAndProviderFactoryAreUsed()
+    {
+        var builder = new DerivedBuilder();
+        builder.Configure(_ => builder.Calls.Add("configure"));
+        builder.SetServiceProviderFactory(services =>
+        {
+            builder.Calls.Add("factory");
+            return services.BuildServiceProvider();
+        });
+        using var unit = new TestUnitScope(builder, ["-ProgramDirectory", Path.GetTempPath(), "-DataDirectory", "data"]);
+        Assert.Equal(new[] { "configure", "custom", "factory" }, builder.Calls);
+        Assert.Equal(Path.GetTempPath(), unit.Context.Options.ProgramDirectory);
+        Assert.Equal(Path.Combine(Directory.GetCurrentDirectory(), "data"), unit.Context.Options.DataDirectory);
+        Assert.IsType<CustomProduct>(new UnitBuilder<CustomProduct>().Build([]));
+    }
+
+    [Fact]
+    public void OptionsAreSharedInEveryPhase()
+    {
+        MemoryLogOutputOptions? options = null;
+        using var unit = new TestUnitScope(new UnitBuilder().PreConfigure(c =>
+        {
+            options = c.GetOrCreateOptions<MemoryLogOutputOptions>();
+            Assert.Same(options, c.GetOrCreateOptions<MemoryLogOutputOptions>());
+            c.SetOptions(options); // The same instance
+        }).PostConfigure(c =>
+        {
+            Assert.Same(options, c.GetOrCreateOptions<MemoryLogOutputOptions>());
+            Assert.Same(c.GetOrCreateOptions<Unregistered>(), c.GetOrCreateOptions<Unregistered>());
+        }));
+        Assert.Same(options, unit.Context.GetOptions<MemoryLogOutputOptions>());
+        Assert.NotNull(unit.Context.GetOptions<Unregistered>()); // First requested after the service provider was created.
+        Assert.Null(new UnitContext().GetOptions<Unregistered>());
+        Assert.False(unit.Context.IsTerminationRequested);
+        unit.Context.IsTerminationRequested = true;
+        Assert.True(unit.Context.IsTerminationRequested);
+    }
+
+    [Fact]
     public void DirectoryOptionsAreResolvedFromArguments()
     {
         var data = Path.Combine(Path.GetTempPath(), "arc-unit-data");
@@ -118,7 +164,7 @@ public class ConfigurationTests
     [Fact]
     public void ResolverUpdatesOnlyRequestedFields()
     {
-        var resolver = new LogOutputResolverContext(new(typeof(Registered), LogLevel.Error));
+        var resolver = new LogOutputResolverContext(typeof(Registered), LogLevel.Error);
         resolver.TrySetOutput<EmptyLogOutput>();
         resolver.TrySetOutput<MemoryLogOutput>();
         Assert.Equal(typeof(EmptyLogOutput), resolver.LogOutputType);
@@ -177,9 +223,6 @@ public class ConfigurationTests
         Assert.True(first.Equals((object)second));
         Assert.Equal(first.GetHashCode(), second.GetHashCode());
         Assert.False(first.Equals("other"));
-        var pair = new LogSourceLevelPair(typeof(Registered), LogLevel.Debug);
-        Assert.True(pair.Equals((object)new LogSourceLevelPair(typeof(Registered), LogLevel.Debug)));
-        Assert.False(pair.Equals(null));
         var filterContext = new LogFilterContext(null!, typeof(Registered), LogLevel.Debug, 1, default);
         Assert.True(filterContext.Equals((object)new LogFilterContext(null!, typeof(Registered), LogLevel.Debug, 1, default)));
         Assert.Equal(filterContext.GetHashCode(), new LogFilterContext(null!, typeof(Registered), LogLevel.Debug, 1, default).GetHashCode());
@@ -188,6 +231,17 @@ public class ConfigurationTests
     }
 
     public class CustomProduct(UnitContext context) : UnitProduct(context) { }
+    public class DerivedBuilder : UnitBuilder
+    {
+        public DerivedBuilder() => this.CustomConfiguration = _ => this.Calls.Add("custom");
+        public List<string> Calls { get; } = new();
+    }
+
+    public class OuterContext : IUnitCustomContext
+    {
+        public void Configure(IUnitConfigurationContext context) => context.GetCustomContext<CustomContext>();
+    }
+
     public class CustomContext : IUnitCustomContext
     {
         public int Calls { get; set; }

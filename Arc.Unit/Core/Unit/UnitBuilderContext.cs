@@ -67,7 +67,7 @@ internal class UnitBuilderContext : IUnitPreConfigurationContext, IUnitConfigura
 
     internal HashSet<UnitBuilder> ProcessedBuilders { get; } = new();
 
-    internal Dictionary<Type, object> CustomContexts { get; } = new();
+    internal List<IUnitCustomContext> CustomContexts { get; } = new(); // One instance per type, in the order of the first request.
 
     #endregion
 
@@ -87,13 +87,17 @@ internal class UnitBuilderContext : IUnitPreConfigurationContext, IUnitConfigura
 
     TContext IUnitPreConfigurationContext.GetCustomContext<TContext>()
     {
-        if (!this.CustomContexts.TryGetValue(typeof(TContext), out var context))
+        foreach (var x in this.CustomContexts)
         {
-            context = new TContext();
-            this.CustomContexts[typeof(TContext)] = context;
+            if (x.GetType() == typeof(TContext))
+            {
+                return (TContext)x;
+            }
         }
 
-        return (TContext)context;
+        var context = new TContext();
+        this.CustomContexts.Add(context);
+        return context;
     }
 
     TOptions IUnitPreConfigurationContext.GetOrCreateOptions<TOptions>()
@@ -106,15 +110,11 @@ internal class UnitBuilderContext : IUnitPreConfigurationContext, IUnitConfigura
 
         if (this.OptionTypeToInstance.TryGetValue(typeof(TOptions), out var instance))
         {
-            options = instance as TOptions;
-            if (options is not null)
-            {
-                return options;
-            }
+            return (TOptions)instance;
         }
 
-        options ??= new();
-        this.OptionTypeToInstance.TryAdd(typeof(TOptions), options);
+        options = new();
+        this.OptionTypeToInstance.Add(typeof(TOptions), options);
         return options;
     }
 
@@ -135,7 +135,11 @@ internal class UnitBuilderContext : IUnitPreConfigurationContext, IUnitConfigura
 
     void IUnitConfigurationContext.ClearLogOutputResolvers() => this.LogOutputResolvers.Clear();
 
-    void IUnitConfigurationContext.AddLogOutputResolver(LogOutputResolver resolver) => this.LogOutputResolvers.Add(resolver);
+    void IUnitConfigurationContext.AddLogOutputResolver(LogOutputResolver resolver)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        this.LogOutputResolvers.Add(resolver);
+    }
 
     void IUnitConfigurationContext.RegisterInstanceCreation<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>() => this.InstanceCreationSet.Add(typeof(T));
 
@@ -173,38 +177,19 @@ internal class UnitBuilderContext : IUnitPreConfigurationContext, IUnitConfigura
     #endregion
 
     [MemberNotNull(nameof(ProgramDirectory), nameof(DataDirectory))]
-    internal void SetDirectory()
+    private void SetDirectory()
     {
-        if (this.Arguments.TryGetOptionValue(ProgramDirectoryOptionName, out var value))
-        {// Root Directory
-            if (Path.IsPathRooted(value))
-            {
-                this.ProgramDirectory = value;
-            }
-            else
-            {
-                this.ProgramDirectory = Path.Combine(Directory.GetCurrentDirectory(), value);
-            }
-        }
-        else
-        {
-            this.ProgramDirectory = Directory.GetCurrentDirectory();
-        }
+        this.ProgramDirectory = GetDirectory(ProgramDirectoryOptionName) ?? Directory.GetCurrentDirectory();
+        this.DataDirectory = GetDirectory(DataDirectoryOptionName) ?? string.Empty;
 
-        if (this.Arguments.TryGetOptionValue(DataDirectoryOptionName, out value))
-        {// Data Directory
-            if (Path.IsPathRooted(value))
-            {
-                this.DataDirectory = value;
-            }
-            else
-            {
-                this.DataDirectory = Path.Combine(Directory.GetCurrentDirectory(), value);
-            }
-        }
-        else
+        string? GetDirectory(string optionName)
         {
-            this.DataDirectory = string.Empty;
+            if (!this.Arguments.TryGetOptionValue(optionName, out var value))
+            {
+                return null;
+            }
+
+            return Path.IsPathRooted(value) ? value : Path.Combine(Directory.GetCurrentDirectory(), value);
         }
     }
 }

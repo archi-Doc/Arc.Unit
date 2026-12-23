@@ -7,10 +7,10 @@ namespace Arc.Unit;
 /// </summary>
 public sealed class LogOutputResolverContext
 {
-    internal LogOutputResolverContext(LogSourceLevelPair pair)
+    internal LogOutputResolverContext(Type logSourceType, LogLevel logLevel)
     {
-        this.LogSourceType = pair.LogSourceType;
-        this.LogLevel = pair.LogLevel;
+        this.LogSourceType = logSourceType;
+        this.LogLevel = logLevel;
     }
 
     /// <summary>
@@ -52,7 +52,7 @@ public sealed class LogOutputResolverContext
     {
         if (!typeof(ILogOutput).IsAssignableFrom(logOutputType))
         {
-            throw new ArgumentException($"{nameof(logOutputType)} must implement {nameof(ILogOutput)} interface.");
+            throw new ArgumentException($"The type must implement the {nameof(ILogOutput)} interface.", nameof(logOutputType));
         }
 
         this.LogOutputType = logOutputType;
@@ -77,7 +77,7 @@ public sealed class LogOutputResolverContext
     {
         if (!typeof(ILogFilter).IsAssignableFrom(logFilterType))
         {
-            throw new ArgumentException($"{nameof(logFilterType)} must implement {nameof(ILogFilter)} interface.");
+            throw new ArgumentException($"The type must implement the {nameof(ILogFilter)} interface.", nameof(logFilterType));
         }
 
         this.LogFilterType = logFilterType;

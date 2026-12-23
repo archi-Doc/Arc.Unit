@@ -147,33 +147,26 @@ public class SimpleLogFormatter
         var timestampFormat = this.options.TimestampFormat;
         if (timestampFormat != null)
         {
-            if (this.options.UseLocalTimestamp)
-            {// Local
-                writer.AppendFormatted(logEvent.Timestamp.ToLocalTime(), 0, timestampFormat);
-            }
-            else
-            {// Utc
-                writer.AppendFormatted(logEvent.Timestamp, 0, timestampFormat);
-            }
-
-            writer.Append(' ');
+            var dateTime = this.options.UseLocalTimestamp ? logEvent.Timestamp.ToLocalTime() : logEvent.Timestamp;
+            writer.AppendFormatted(dateTime, 0, timestampFormat);
+            writer.AppendUtf8(" "u8); // Faster than Append(char), which encodes the character.
         }
 
-        writer.Append('[');
-        writer.AppendUtf8(GetLogLevelUtf8String(logEvent.LogLevel));
+        // Level
+        writer.AppendUtf8(GetLogLevelUtf8Prefix(logEvent.LogLevel));
 
         // Source(EventId)
         if (logEvent.LogSourceType != typeof(DefaultLogSource))
         {
-            writer.Append(' ');
+            writer.AppendUtf8(" "u8);
             writer.AppendLiteral(logEvent.LogSourceType.Name);
         }
 
         if (logEvent.EventId != 0 && this.options.EventIdFormat is { } eventIdFormat)
         {
-            writer.Append('(');
+            writer.AppendUtf8("("u8);
             writer.AppendFormatted(logEvent.EventId, 0, eventIdFormat);
-            writer.Append(')');
+            writer.AppendUtf8(")"u8);
         }
 
         writer.AppendUtf8("] "u8);
@@ -185,34 +178,24 @@ public class SimpleLogFormatter
     }
 
     /// <summary>
-    /// Formats the log event and writes it to the console service (no string is allocated).
+    /// Formats the log event and writes it to the console service (a string is allocated only when the cached buffer is too small).
     /// </summary>
     /// <param name="consoleService"><see cref="IConsoleService"/>.</param>
     /// <param name="logEvent"><see cref="LogEvent"/>.</param>
-    internal void FormatAndWriteLine(IConsoleService consoleService, LogEvent logEvent)
+    internal void FormatAndWriteLine(IConsoleService consoleService, in LogEvent logEvent)
     {
         var sb = RentStringBuilder();
-        this.Format(sb, logEvent);
-
-        var length = sb.Length;
-        char[]? rent = null;
-        Span<char> buffer = length <= BaseHelper.StackallocThreshold ?
-            stackalloc char[length] : (rent = ArrayPool<char>.Shared.Rent(length));
-        buffer = buffer.Slice(0, length); // ArrayPool may return a larger array.
-
-        sb.CopyTo(0, buffer, length);
-        ReturnStringBuilder(sb);
-
         try
         {
-            consoleService.WriteLine(buffer);
+            this.Format(sb, logEvent);
+            var chunks = sb.GetChunks();
+            chunks.MoveNext(); // The text is never empty.
+            var text = chunks.Current.Span;
+            consoleService.WriteLine(text.Length == sb.Length ? text : sb.ToString()); // A reused builder usually consists of a single chunk, which is written without a copy.
         }
         finally
         {
-            if (rent is not null)
-            {
-                ArrayPool<char>.Shared.Return(rent);
-            }
+            ReturnStringBuilder(sb);
         }
     }
 
@@ -254,16 +237,16 @@ public class SimpleLogFormatter
         };
     }
 
-    private static ReadOnlySpan<byte> GetLogLevelUtf8String(LogLevel logLevel)
+    private static ReadOnlySpan<byte> GetLogLevelUtf8Prefix(LogLevel logLevel)
     {
         return logLevel switch
         {
-            LogLevel.Debug => "DBG"u8,
-            LogLevel.Information => "INF"u8,
-            LogLevel.Warning => "WRN"u8,
-            LogLevel.Error => "ERR"u8,
-            LogLevel.Fatal => "FTL"u8,
-            _ => ""u8,
+            LogLevel.Debug => "[DBG"u8,
+            LogLevel.Information => "[INF"u8,
+            LogLevel.Warning => "[WRN"u8,
+            LogLevel.Error => "[ERR"u8,
+            LogLevel.Fatal => "[FTL"u8,
+            _ => "["u8,
         };
     }
 

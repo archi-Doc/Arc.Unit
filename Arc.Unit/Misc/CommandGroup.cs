@@ -29,13 +29,12 @@ public class CommandGroup
     public bool AddCommand([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type commandType, ServiceLifetime lifetime = ServiceLifetime.Scoped)
     {
         ArgumentNullException.ThrowIfNull(commandType);
-        if (this.commandSet.Contains(commandType))
+        if (!this.commandSet.Add(commandType))
         {// Already added.
             return false;
         }
 
         this.context.Services.TryAdd(ServiceDescriptor.Describe(commandType, commandType, lifetime));
-        this.commandSet.Add(commandType);
         this.commandList.Add(commandType);
         return true;
     }

@@ -21,8 +21,8 @@ public class ConsoleAndFileLogOutput : ILogOutput
     /// <inheritdoc/>
     public void Output(LogEvent logEvent)
     {
+        this.fileLogOutput.Output(logEvent); // First, since this only queues the log and is not affected by a console failure.
         this.consoleLogOutput.Output(logEvent);
-        this.fileLogOutput.Output(logEvent);
     }
 
     private readonly ConsoleLogOutput consoleLogOutput;

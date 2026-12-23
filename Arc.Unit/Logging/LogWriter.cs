@@ -40,9 +40,9 @@ public readonly record struct LogWriter
             return;
         }
 
-        if (broker.FilterDelegate is not null)
+        if (broker.FilterDelegate is { } filterDelegate)
         {// Filter -> Log
-            if (broker.FilterDelegate(new(this.logService, broker.LogSourceType, broker.LogLevel, eventId, this)) is LogWriter loggerInstance &&
+            if (filterDelegate(new(this.logService, broker.LogSourceType, broker.LogLevel, eventId, this)) is LogWriter loggerInstance &&
                 loggerInstance.logBroker is { } filteredBroker)
             {// A default LogWriter (no broker) is treated as 'no log'.
                 filteredBroker.LogDelegate(new(this.logService, broker.LogSourceType, filteredBroker.LogLevel, eventId, message));

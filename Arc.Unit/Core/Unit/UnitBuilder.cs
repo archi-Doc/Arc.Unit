@@ -165,7 +165,7 @@ public class UnitBuilder
     {
         if (this.builtUnit == null)
         {
-            throw new InvalidOperationException();
+            throw new InvalidOperationException("The unit has not been built yet.");
         }
 
         return this.builtUnit;
@@ -217,7 +217,6 @@ public class UnitBuilder
         where TUnit : UnitProduct
     {
         // Pre-configuration
-        builderContext.ProcessedBuilders.Clear();
         this.PreConfigureInternal(builderContext);
 
         // Configuration: UnitLogger
@@ -228,12 +227,9 @@ public class UnitBuilder
         this.ConfigureInternal(builderContext);
 
         // Custom configuration
-        foreach (var x in builderContext.CustomContexts.Values)
-        {
-            if (x is IUnitCustomContext context)
-            {
-                context.Configure(builderContext);
-            }
+        for (var i = 0; i < builderContext.CustomContexts.Count; i++)
+        {// A custom context may request another custom context, which is appended to the list and configured later in this loop.
+            builderContext.CustomContexts[i].Configure(builderContext);
         }
 
         // Register other services

@@ -212,6 +212,7 @@ public class BehaviorTests
         Assert.False(logUnit.RegisterFlushTarget(good));
         await Assert.ThrowsAsync<IOException>(() => logUnit.FlushAsync());
         Assert.Equal(1, good.Calls);
+        Assert.Throws<NotImplementedException>(() => good.Output(default)); // Output() is not overridden.
         broken.Fail = false;
     }
 

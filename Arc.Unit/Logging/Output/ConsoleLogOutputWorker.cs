@@ -23,31 +23,30 @@ internal sealed class ConsoleLogOutputWorker : TaskCore
         this.SendSignal(ExecutionSignal.Start);
     }
 
-    public static async Task Process(TaskCore obj)
-    {
-        var worker = (ConsoleLogOutputWorker)obj!;
-        while (await worker.TryDelay(BufferingTimeInMilliseconds))
+    public static Task Process(TaskCore obj)
+    {// This method occupies the dedicated thread of TaskCore: Waiting does not allocate, and a slow console does not block the thread pool.
+        var worker = (ConsoleLogOutputWorker)obj;
+        while (!LogUnit.WaitForTermination(worker, BufferingTimeInMilliseconds))
         {
-            await worker.FlushAsync(false).ConfigureAwait(false);
+            worker.Flush(false, out _);
         }
 
-        await worker.FlushAsync(true).ConfigureAwait(false); // Flush the remaining logs.
+        worker.Flush(true, out _); // Flush the remaining logs.
+        return Task.CompletedTask;
     }
 
-    public void Add(LogEvent logEvent, int maxQueueLength)
+    public void Add(in LogEvent logEvent, int maxQueueLength)
     {
-        this.queue.Enqueue(logEvent, maxQueueLength);
+        this.queue.Enqueue(in logEvent, maxQueueLength);
     }
 
     public Task<int> FlushAsync(bool terminate)
     {
-        lock (this.flushLock)
-        {
-            return this.FlushCore(terminate);
-        }
+        var count = this.Flush(terminate, out var exception);
+        return exception is null ? Task.FromResult(count) : Task.FromException<int>(exception);
     }
 
-    private Task<int> FlushCore(bool terminate)
+    private int Flush(bool terminate, out Exception? exception)
     {
         if (terminate)
         {
@@ -55,14 +54,24 @@ internal sealed class ConsoleLogOutputWorker : TaskCore
         }
 
         var count = 0;
+        exception = null;
         var maxFlush = terminate ? int.MaxValue : MaxFlush; // Flush all the queued logs on termination.
         var formatter = this.consoleLogOutput.Formatter;
-        while (count < maxFlush && this.queue.TryDequeue(out var logEvent))
+        lock (this.flushLock)
         {
-            count++;
-
-            // Console output might cause unexpected exceptions after the console window is closed (IConsoleService handles them).
-            formatter.FormatAndWriteLine(logEvent.LogService.ConsoleService, logEvent);
+            while (count < maxFlush && this.queue.TryDequeue(out var logEvent))
+            {
+                count++;
+                try
+                {
+                    // Console output might cause unexpected exceptions after the console window is closed (IConsoleService handles them).
+                    formatter.FormatAndWriteLine(logEvent.LogService.ConsoleService, in logEvent);
+                }
+                catch (Exception ex)
+                {// Continue with the remaining logs, and report the first exception to the caller.
+                    exception ??= ex;
+                }
+            }
         }
 
         if (terminate)
@@ -70,6 +79,6 @@ internal sealed class ConsoleLogOutputWorker : TaskCore
             this.RequestTermination();
         }
 
-        return Task.FromResult(count);
+        return count;
     }
 }
