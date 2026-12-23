@@ -169,24 +169,6 @@ public class LogUnit
         => root.IndependentGroup.GetOrAddGroup(IsWorkerGroupIndependent, WorkerGroupName);
 
     /// <summary>
-    /// Blocks the dedicated thread of the worker without allocation, until the time elapses or the termination is requested.
-    /// </summary>
-    /// <param name="worker">The worker.</param>
-    /// <param name="milliseconds">The time to wait in milliseconds.</param>
-    /// <returns><see langword="true"/> if the worker must flush the remaining logs and exit.</returns>
-    internal static bool WaitForTermination(TaskCore worker, int milliseconds)
-    {
-        try
-        {
-            return worker.CancellationToken.WaitHandle.WaitOne(milliseconds);
-        }
-        catch (ObjectDisposedException)
-        {// Another thread disposed the worker while it was writing logs.
-            return true;
-        }
-    }
-
-    /// <summary>
     /// Gets or creates the cached <see cref="LogBrokerTable"/> for the specified source type.
     /// </summary>
     /// <param name="logSourceType">The log source marker type.</param>

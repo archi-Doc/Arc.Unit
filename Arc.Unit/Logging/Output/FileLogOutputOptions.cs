@@ -40,14 +40,16 @@ public record class FileLogOutputOptions
     public SimpleLogFormatterOptions FormatterOptions { get; init; }
 
     /// <summary>
-    /// Gets the maximum queued event count (zero or negative means unlimited). New events are dropped when full.
+    /// Gets the maximum queued event count (zero or negative means unlimited). New events are dropped when full.<br/>
+    /// Events are written every second, or earlier when the queue becomes half full or holds more than 1,000 events.
     /// </summary>
     public int MaxQueueLength { get; init; } = DefaultMaxQueueLength;
 
     /// <summary>
     /// Gets the upper limit of log capacity in megabytes.<br/>
-    /// One megabyte is 1,000,000 bytes. Periodic cleanup deletes oldest daily files until within the limit.
-    /// Zero or negative values retain no files at cleanup; they do not disable cleanup.
+    /// One megabyte is 1,000,000 bytes. Cleanup runs before the first write, and then every 10 minutes or 10,000 events.
+    /// It deletes the oldest daily files until the total size, including the events to be written, is within the limit.<br/>
+    /// Zero or negative values delete all the existing files at cleanup; they do not disable cleanup.
     /// </summary>
     public int MaxLogCapacityInMegabytes { get; init; } = 10;
 

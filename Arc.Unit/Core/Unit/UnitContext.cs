@@ -203,8 +203,6 @@ public sealed class UnitContext
         options.CopyFrom(builderContext);
         this.Options = options;
 
-        ((IUnitCommandContext)builderContext).GetCommandGroup(typeof(UnitBuilderContext.TopCommand));
-        ((IUnitCommandContext)builderContext).GetCommandGroup(typeof(UnitBuilderContext.SubCommand));
         foreach (var x in builderContext.CommandGroups)
         {
             this.CommandTypesByGroup[x.Key] = x.Value.ToArray();

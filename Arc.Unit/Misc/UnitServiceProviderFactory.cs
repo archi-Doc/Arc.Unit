@@ -15,6 +15,7 @@ public class UnitServiceProviderFactory : IServiceProviderFactory<UnitBuilder>
     /// <param name="builder">The underlying <see cref="UnitBuilder"/> instance which is returned by <see cref="CreateBuilder(IServiceCollection)"/>.</param>
     public UnitServiceProviderFactory(UnitBuilder builder)
     {
+        ArgumentNullException.ThrowIfNull(builder);
         this.builder = builder;
     }
 

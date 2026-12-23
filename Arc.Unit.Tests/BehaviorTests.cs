@@ -75,6 +75,7 @@ public class BehaviorTests
         Assert.Throws<ArgumentNullException>(() => builder.PreConfigure(null!));
         Assert.Throws<ArgumentNullException>(() => builder.PostConfigure(null!));
         Assert.Throws<ArgumentNullException>(() => builder.SetServiceProviderFactory(null!));
+        Assert.Throws<ArgumentNullException>(() => new UnitServiceProviderFactory(null!));
     }
 
     [Fact]
@@ -189,17 +190,16 @@ public class BehaviorTests
     {
         var queue = new LogEventQueue();
         Parallel.For(0, 10_000, i => queue.Enqueue(new(null!, typeof(Command), LogLevel.Information, i, "test"), 17));
-        Assert.Equal(17, queue.Count);
         queue.Complete();
+        queue.Enqueue(default, 0);
         var ids = new HashSet<long>();
-        while (queue.TryDequeue(out var log))
+        foreach (var log in queue.Dequeue(int.MaxValue))
         {
             Assert.True(ids.Add(log.EventId));
         }
 
-        queue.Enqueue(default, 0);
-        Assert.Equal(0, queue.Count);
         Assert.Equal(17, ids.Count);
+        Assert.True(queue.Dequeue(int.MaxValue).IsEmpty);
     }
 
     [Fact]

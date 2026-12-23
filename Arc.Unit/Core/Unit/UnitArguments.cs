@@ -193,7 +193,7 @@ public class UnitArguments
                         index++;
                     }
 
-                    if (enclosed.Peek() == '3')
+                    if (peek == '3')
                     {// """abc"""
                         enclosed.Pop();
                         if (enclosed.Count == 0)
@@ -202,6 +202,8 @@ public class UnitArguments
                             nextPosition = position;
                             goto AddString;
                         }
+
+                        position += index - 1; // { """A"""" }: The surplus quote belongs to the value.
                     }
                     else
                     {// { """A

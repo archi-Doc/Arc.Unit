@@ -16,6 +16,7 @@ internal sealed class FileLogOutputWorker : TaskCore
 {
     private const int MaxFlush = 10_000;
     private const int LimitLogThreshold = 10_000;
+    private const int LimitLogIntervalInMilliseconds = 10 * 60 * 1_000;
     private const int IntervalInMilliseconds = 1_000;
     private const int MaxIdleBufferCapacity = 1024 * 1024;
     private const int MaxPendingBytes = 4 * 1024 * 1024;
@@ -34,10 +35,9 @@ internal sealed class FileLogOutputWorker : TaskCore
     private ArrayBufferWriter<byte> buffer = new();
     private DateTime pathDate;
     private string? currentPath;
-    private DateTime limitLogTime;
+    private long nextLimitLogTime; // The first flush limits the log capacity.
     private int limitLogCount;
-
-    public int Count => this.queue.Count;
+    private bool isBatchFull;
 
     public FileLogOutputWorker(ExecutionRoot root, FileLogOutputOptions options)
         : base(LogUnit.GetGroup(root), Process, ExecutionCoreOptions.DelayedStart)
@@ -74,7 +74,7 @@ internal sealed class FileLogOutputWorker : TaskCore
         bool terminate;
         do
         {
-            terminate = LogUnit.WaitForTermination(worker, IntervalInMilliseconds); // True: Flush the remaining logs and exit.
+            terminate = worker.queue.WaitForTermination(worker, worker.isBatchFull ? 0 : IntervalInMilliseconds); // True: Flush the remaining logs and exit.
             try
             {
                 worker.FlushAsync(terminate).GetAwaiter().GetResult();
@@ -110,6 +110,7 @@ internal sealed class FileLogOutputWorker : TaskCore
             {
                 var count = this.DequeueUtf8(ref exception);
                 total += count;
+                this.LimitLogsPeriodically(count, terminate); // Before writing, so that the new logs remain even if the current file is deleted.
                 if (!await this.TryWriteBufferAsync().ConfigureAwait(false))
                 {// The file is probably being used by another program. The logs remain in the buffer, and are written with the next batch.
                     if (retries > 0)
@@ -130,20 +131,7 @@ internal sealed class FileLogOutputWorker : TaskCore
                 }
             }
 
-            if (!terminate)
-            {// Limit log capacity
-                this.limitLogCount += total;
-                var now = DateTime.UtcNow;
-                if (now - this.limitLogTime > TimeSpan.FromMinutes(10) ||
-                    this.limitLogCount >= LimitLogThreshold)
-                {
-                    this.limitLogTime = now;
-                    this.limitLogCount = 0;
-
-                    this.LimitLogsCore(false);
-                }
-            }
-
+            this.isBatchFull = total >= MaxFlush && this.buffer.WrittenCount == 0; // The worker writes the remaining logs without waiting (unless the file is locked).
             if (exception is not null)
             {// The other logs have been written.
                 ExceptionDispatchInfo.Throw(exception);
@@ -191,9 +179,29 @@ internal sealed class FileLogOutputWorker : TaskCore
         }
     }
 
+    /// <summary>
+    /// Limits the log capacity in the first flush, and then every 10 minutes or 10,000 logs, while the flush semaphore is held.
+    /// </summary>
+    /// <param name="count">The number of logs to be added.</param>
+    /// <param name="terminate"><see langword="true"/> if the worker is terminating. The capacity is not checked when there are no logs to write.</param>
+    private void LimitLogsPeriodically(int count, bool terminate)
+    {
+        this.limitLogCount += count;
+        var now = Environment.TickCount64;
+        if ((now < this.nextLimitLogTime && this.limitLogCount < LimitLogThreshold) ||
+            (terminate && this.buffer.WrittenCount == 0))
+        {
+            return;
+        }
+
+        this.nextLimitLogTime = now + LimitLogIntervalInMilliseconds;
+        this.limitLogCount = 0;
+        this.LimitLogsCore(false);
+    }
+
     private void LimitLogsCore(bool removeAll)
     {
-        long capacity = 0;
+        long capacity = this.buffer.WrittenCount; // The logs to be written are included.
         List<(string Path, long Size)> files = new();
         try
         {
@@ -277,18 +285,27 @@ internal sealed class FileLogOutputWorker : TaskCore
     {
         var writer = new Utf8StringWriter<ArrayBufferWriter<byte>>(this.buffer);
         var count = 0;
-        while (count < MaxFlush && this.queue.TryDequeue(out var logEvent))
+        while (count < MaxFlush)
         {
-            count++;
-            try
+            var logs = this.queue.Dequeue(MaxFlush - count);
+            if (logs.IsEmpty)
             {
-                this.formatter.FormatUtf8(ref writer, logEvent);
+                break;
             }
-            catch (Exception ex)
-            {// An invalid format string: Complete the line with the message, so that neither this log nor the others are lost.
-                exception ??= ex;
-                writer.Append(logEvent.Message);
-                writer.AppendLine();
+
+            count += logs.Length;
+            foreach (ref readonly var logEvent in logs)
+            {
+                try
+                {
+                    this.formatter.FormatUtf8(ref writer, logEvent);
+                }
+                catch (Exception ex)
+                {// An invalid format string: Complete the line with the message, so that neither this log nor the others are lost.
+                    exception ??= ex;
+                    writer.Append(logEvent.Message);
+                    writer.AppendLine();
+                }
             }
         }
 

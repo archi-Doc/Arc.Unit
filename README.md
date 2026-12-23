@@ -50,7 +50,7 @@ API names were revised in this version. See [Arc.Unit Renaming](/doc/Arc.Unit%20
 dotnet add package Arc.Unit
 ```
 
-Arc.Unit targets .NET 10 and depends on `Arc.Collections`, `Arc.CrossChannel`, `Arc.Threading`, `Microsoft.Extensions.DependencyInjection` and `Utf8StringInterpolation`. SimpleCommandLine is an optional integration used by QuickStart.
+Arc.Unit targets .NET 11 and depends on `Arc.Collections`, `Arc.CrossChannel`, `Arc.Threading`, `Microsoft.Extensions.DependencyInjection` and `Utf8StringInterpolation`. SimpleCommandLine is an optional integration used by QuickStart.
 
 
 
@@ -290,9 +290,9 @@ await logUnit.FlushAndTerminateAsync(); // Flushes all the buffered outputs and 
 
 ### Capacity and file retention
 
-- Console and file `MaxQueueLength` limits are enforced atomically. Full queues discard new events; zero or negative values mean unlimited.
+- Console and file `MaxQueueLength` limits are enforced atomically. Full queues discard new events; zero or negative values mean unlimited. Workers write events periodically (every 40 ms for the console, every second for files). They start earlier when the queue becomes half full or holds more than 1,000 events, and write a backlog without pausing between batches.
 - File names use the UTC date, independently of timestamp formatting and the current culture. Relative paths are resolved when the log output is created. Give each file log output a distinct path.
-- File cleanup only targets the configured prefix, a valid `yyyyMMdd` date and the configured extension. `MaxLogCapacityInMegabytes` uses decimal megabytes and periodic whole-file eviction; zero or negative values retain no files at cleanup. Files at exactly the limit are kept.
+- File cleanup only targets the configured prefix, a valid `yyyyMMdd` date and the configured extension. `MaxLogCapacityInMegabytes` uses decimal megabytes and whole-file eviction. Cleanup runs before the first write (so it also works for short-lived processes), and then every 10 minutes or 10,000 events. The events to be written count toward the limit but are never evicted. Zero or negative values delete all the existing files at cleanup. Files at exactly the limit are kept.
 - `ClearLogsAtStartup` runs before the worker accepts events. `DeleteAllLogs()` is serialized with file writes but leaves queued events intact. File I/O is best-effort: if the file cannot be written (e.g. another program is using it), the logs are kept in memory and written by a later flush. Pending logs are discarded when they exceed 4 MB, or when a terminating flush fails after retrying for about 250 ms. Flush counts describe dequeued events rather than durable writes.
 - `MemoryLogOutputOptions.MaxRetainedBytes` limits retained UTF-8 bytes, not total managed memory. An oversized event evicts prior events and is discarded. `Clear()` retains reusable storage; `ToUtf8Array()` returns an independent snapshot. UTF-8 output has no ANSI colors.
 
@@ -315,7 +315,7 @@ builder.PreConfigure(context =>
 ```
 
 - `Build(string[] args)` consumes each element directly and preserves empty values, whitespace and literal quotes. The input array is snapshotted.
-- `Build(string? args)` parses a string. `"A B"`, `'A B'`, `{A B}` and `"""A B"""` keep enclosed text together; single, double and triple quotes are removed, while braces remain part of the value.
+- `Build(string? args)` parses a string. `"A B"`, `'A B'`, `{A B}` and `"""A B"""` keep enclosed text together; single, double and triple quotes are removed, while braces remain part of the value. The last three of consecutive quotes close a triple-quoted text (`"""A "B""""` is `A "B"`).
 - Option names are compared case-insensitively without their dashes. Duplicates are retained and lookup returns the first. An option without a value is stored as an empty string; a token starting with `-` starts another option.
 - `|` separates tokens in string input and is retained as a value; it does not stop parsing. Array input keeps embedded pipes literal. `RawArguments` is the original string or a space-joined display of array arguments, not a reversible command-line encoding.
 
@@ -367,7 +367,9 @@ if (result.IsSuccess)
 
 `ConsoleService` is registered by default, and `EmptyConsoleService` discards all the output. `ConsoleHelper` provides the escape sequences (colors, cursor and erase operations).
 
-`ReadLineAsync()` reports an empty line as success, EOF or I/O failure as `Terminated`, and cancellation as `Canceled`. `EmptyConsoleService` returns successful empty input unless the token is already canceled. `ReadKey()` and `KeyAvailable` suppress console errors. Color settings control emitted escape sequences, not terminal support.
+`ReadLineAsync()` reports an empty line as success, EOF or I/O failure as `Terminated`, and cancellation as `Canceled`. It does not block the calling thread. The console cannot abort a read in progress, so a canceled call returns immediately and the next call takes over the read; the line is not lost, and each line is received by one caller. `EmptyConsoleService` returns successful empty input unless the token is already canceled. `ReadKey()` and `KeyAvailable` suppress console errors.
+
+Color settings control emitted escape sequences, not terminal support. On Windows, `ConsoleService` and `ConsoleLogOutput` enable the virtual terminal processing of the console when they are created.
 
 `PathHelper` provides path composition, best-effort directory/file operations and a cached container check. Both byte-array and `ReadOnlyMemory<byte>` append overloads avoid copying. Try methods suppress I/O errors; append argument validation and cancellation before opening the file still throw. A failed append restores the original file length where possible.
 
@@ -397,7 +399,7 @@ Historical sources in `Playground/Obsolete` remain in the repository but are exc
 
 ## Performance and concurrency
 
-The logging path caches brokers and delegates. Loggers hold the resolved brokers of their source, so `GetWriter()` is an array access without a dictionary lookup. Workers wait on their own threads and do not allocate while idle. Worker queues reuse storage; memory logging reuses circular UTF-8 storage instead of allocating a byte array for every event. File batches use reusable buffers without a final array copy, and daily paths are cached. Flush target snapshots change only when an output is registered. Reflection metadata for options is cached per generic type.
+The logging path caches brokers and delegates. Loggers hold the resolved brokers of their source, so `GetWriter()` is an array access without a dictionary lookup. Workers wait on their own threads and do not allocate while idle. Worker queues reuse storage, and pass up to 128 events per lock to the worker; memory logging reuses circular UTF-8 storage instead of allocating a byte array for every event. File batches use reusable buffers without a final array copy, and daily paths are cached. Flush target snapshots change only when an output is registered. Reflection metadata for options is cached per generic type.
 
 Warm allocation tests cover typed and runtime loggers (including disabled levels), console and fixed-size memory log writes, queue enqueue/dequeue, idle flushes and empty console reads. Growing buffers, creating message strings, snapshot APIs, first-use initialization and asynchronous file I/O may still allocate. Avoid interpolating messages before checking `GetWriter()`; the null-conditional form in the logging examples skips message creation for disabled levels.
 
@@ -409,7 +411,7 @@ dotnet test --project Arc.Unit.Tests/Arc.Unit.Tests.csproj -c Release --coverage
 dotnet publish QuickStart/QuickStart.csproj -c Release -r win-x64 -p:PublishAot=true -p:TreatWarningsAsErrors=true
 ```
 
-Tests use xUnit v3 and Microsoft Testing Platform. They cover argument parsing, options copying, builder composition, DI lifetimes, lifecycle notifications, log routing, bounded queues, background workers, flush failures, locked log files, file retention, console errors and warm allocation budgets. Coverage reports are written to `artifacts/coverage`; they include generated CrossChannel code. Interactive terminal behavior and OS-specific failures still need platform testing. CI runs tests with coverage and a Linux NativeAOT command smoke test.
+Tests use xUnit v3 and Microsoft Testing Platform. They cover argument parsing, options copying, builder composition, DI lifetimes, lifecycle notifications, log routing, bounded queues, background workers, backlogs, flush failures, locked log files, file retention, console input, console errors and warm allocation budgets. Coverage reports are written to `artifacts/coverage`; they include generated CrossChannel code. Interactive terminal behavior and OS-specific failures still need platform testing. CI runs tests with coverage and a Linux NativeAOT command smoke test.
 
 
 

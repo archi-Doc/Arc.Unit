@@ -33,6 +33,7 @@ public record class ConsoleLogOutputOptions
 
     /// <summary>
     /// Gets the maximum queued event count (zero or negative means unlimited). New events are dropped when full.<br/>
+    /// Events are written earlier than the buffering period when the queue becomes half full or holds more than 1,000 events.<br/>
     /// This is used only when <see cref="EnableBuffering"/> is <see langword="true"/>.
     /// </summary>
     public int MaxQueueLength { get; init; } = DefaultMaxQueueLength;

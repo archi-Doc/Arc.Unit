@@ -14,6 +14,9 @@ public class ArgumentTests
     [InlineData("-value 'a \\' b' end", "end", "value=a \\' b")]
     [InlineData("-value \"\"\"a \"b\" 'c' {d}\"\"\" end", "end", "value=a \"b\" 'c' {d}")]
     [InlineData("\"\"\"a b\"\"\"\" end", "a b\",end", "")] // The surplus quote belongs to the value.
+    [InlineData("-value {\"\"\"a } b\"\"\"\"} -next ok", "", "value={\"\"\"a } b\"\"\"\"},next=ok")] // Also in the brackets
+    [InlineData("-value {a \"\"\"b\"\"\"\"\" c} end", "end", "value={a \"\"\"b\"\"\"\"\" c}")]
+    [InlineData("-value {\"\"\"\"\"\"} end", "end", "value={\"\"\"\"\"\"}")]
     [InlineData("-a -b value --c-- -d", "", "a=,b=value,c=,d=")]
     [InlineData("- x", "", "=x")]
     [InlineData("-value {a b", "", "value={a b")] // Not closed

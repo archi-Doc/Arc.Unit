@@ -144,11 +144,24 @@ public class RegressionTests
     }
 
     [Fact]
+    public void BuildFailureOfIncompleteContextIsReported()
+    {// UnitContext does not have ExecutionRoot yet, and the custom service provider cannot be disposed.
+        var builder = new UnitBuilder().Configure(c => c.Services.AddSingleton<ExecutionRoot>(_ => throw new ApplicationException("original")));
+        builder.SetServiceProviderFactory(services => new CustomServiceProvider(services.BuildServiceProvider()));
+        Assert.Equal("original", Assert.Throws<ApplicationException>(() => builder.Build()).Message);
+    }
+
+    [Fact]
     public void UnbuiltContextHasNoCommands()
     {
         var context = new UnitContext();
         Assert.Empty(context.CommandTypes);
         Assert.Empty(context.SubcommandTypes);
+    }
+
+    private sealed class CustomServiceProvider(IServiceProvider provider) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => provider.GetService(serviceType);
     }
 
     public class ParentCommand { }
