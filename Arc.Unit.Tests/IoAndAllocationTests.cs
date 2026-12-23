@@ -66,7 +66,7 @@ public class IoAndAllocationTests
 
             Assert.Equal(10001, await worker.FlushAsync(true));
             worker.Add(default);
-            Assert.Equal(0, worker.Count);
+            Assert.Equal(0, await worker.FlushAsync(true));
             Assert.Equal(10001, (await File.ReadAllLinesAsync(worker.GetCurrentPath())).Length);
         }
         finally
@@ -333,7 +333,7 @@ public class IoAndAllocationTests
         {
             memory.Output(log);
             queue.Enqueue(log, 1);
-            queue.TryDequeue(out _);
+            queue.Dequeue(1);
             _ = console.ReadLineAsync();
         }
 
@@ -342,7 +342,7 @@ public class IoAndAllocationTests
         {
             memory.Output(log);
             queue.Enqueue(log, 1);
-            queue.TryDequeue(out _);
+            queue.Dequeue(1);
             _ = console.ReadLineAsync();
         }
 

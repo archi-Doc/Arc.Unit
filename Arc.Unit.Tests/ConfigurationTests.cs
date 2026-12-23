@@ -180,6 +180,9 @@ public class ConfigurationTests
         resolver.ClearOutputAndFilter();
         Assert.Null(resolver.LogOutputType);
         Assert.Null(resolver.LogFilterType);
+        resolver.TrySetOutputAndFilter<MemoryLogOutput, BehaviorTests.RedirectFilter>();
+        Assert.Equal(typeof(MemoryLogOutput), resolver.LogOutputType);
+        Assert.Equal(typeof(BehaviorTests.RedirectFilter), resolver.LogFilterType);
         Assert.Throws<ArgumentException>(() => resolver.SetOutput(typeof(string)));
         Assert.Throws<ArgumentException>(() => resolver.SetFilter(typeof(string)));
         new EmptyLogOutput().Output(default);

@@ -189,7 +189,7 @@ internal class UnitBuilderContext : IUnitPreConfigurationContext, IUnitConfigura
                 return null;
             }
 
-            return Path.IsPathRooted(value) ? value : Path.Combine(Directory.GetCurrentDirectory(), value);
+            return PathHelper.GetRootedDirectory(Directory.GetCurrentDirectory(), value);
         }
     }
 }

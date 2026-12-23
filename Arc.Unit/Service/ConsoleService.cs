@@ -10,11 +10,15 @@ namespace Arc.Unit;
 /// </summary>
 public class ConsoleService : IConsoleService
 {
+    private static readonly Lock ReadLock = new();
+    private static LineRead? lastRead; // Shared by all the instances, since Console.In is process-wide.
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ConsoleService"/> class.
     /// </summary>
     public ConsoleService()
     {
+        VirtualTerminal.Enable(); // Colors are written as escape sequences.
     }
 
     /// <inheritdoc/>
@@ -54,19 +58,28 @@ public class ConsoleService : IConsoleService
     }
 
     /// <inheritdoc/>
+    /// <remarks>This method does not block the calling thread. The console cannot abort a read in progress,
+    /// so a canceled call returns immediately and leaves the read to the next call (the line is not lost).</remarks>
     public async Task<InputResult> ReadLineAsync(CancellationToken cancellationToken = default)
     {
         try
         {
-            try
+            while (!cancellationToken.IsCancellationRequested)
             {
-                var text = await Console.In.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                return text is null ? new(InputResultKind.Terminated) : new(text);
+                var read = GetOrStartRead();
+                await ((Task)read.Line).WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                if (read.Line.IsCompleted && read.TryReceive())
+                {// This call receives the line, and the other callers wait for the next one.
+                    var text = await read.Line.ConfigureAwait(false);
+                    return text is null ? new(InputResultKind.Terminated) : new(text);
+                }
             }
-            catch (OperationCanceledException)
-            {
-                return new(InputResultKind.Canceled);
-            }
+
+            return new(InputResultKind.Canceled);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(InputResultKind.Canceled);
         }
         catch
         {
@@ -105,6 +118,24 @@ public class ConsoleService : IConsoleService
 
     /// <inheritdoc/>
     public bool EnableColor { get; set; } = true;
+
+    /// <summary>
+    /// Gets the read whose line has not been received yet, or starts a new one.
+    /// </summary>
+    /// <returns>The read.</returns>
+    private static LineRead GetOrStartRead()
+    {
+        var reader = Console.In;
+        lock (ReadLock)
+        {
+            if (lastRead is null || lastRead.IsReceived || lastRead.Reader != reader)
+            {// The reader might have been replaced by Console.SetIn().
+                lastRead = new(reader);
+            }
+
+            return lastRead;
+        }
+    }
 
     /// <summary>
     /// Writes the message enclosed in the foreground color escape sequence and the reset sequence.
@@ -161,5 +192,25 @@ public class ConsoleService : IConsoleService
         catch
         {
         }
+    }
+
+    /// <summary>
+    /// Reads a line on the thread pool, since the methods of <see cref="Console.In"/> are synchronous (including ReadLineAsync()).
+    /// </summary>
+    private sealed class LineRead(TextReader reader)
+    {
+        private bool received;
+
+        public TextReader Reader { get; } = reader;
+
+        public Task<string?> Line { get; } = Task.Factory.StartNew(static x => ((TextReader)x!).ReadLine(), reader, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+
+        public bool IsReceived => Volatile.Read(ref this.received);
+
+        /// <summary>
+        /// Claims the line, so that only one caller receives it.
+        /// </summary>
+        /// <returns><see langword="true"/> for the first caller.</returns>
+        public bool TryReceive() => !Interlocked.Exchange(ref this.received, true);
     }
 }
