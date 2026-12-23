@@ -22,9 +22,10 @@ public class UnitArguments
     #region FieldAndProperty
 
     private readonly List<string> values = new();
-    private readonly List<KeyValuePair<string, string>> options = new();
+    private readonly List<(string OptionName, string OptionValue)> options = new();
     private readonly string[]? argumentArray;
     private string? rawArguments;
+    private string? pendingOption; // The last option name, which is waiting for its value while parsing.
 
     #endregion
 
@@ -34,40 +35,33 @@ public class UnitArguments
     /// <param name="args">The raw argument string to parse.</param>
     internal UnitArguments(string? args)
     {
-        this.Initialize(args);
+        if (string.IsNullOrEmpty(args))
+        {
+            return;
+        }
+
+        this.rawArguments = args;
+        this.ParseArguments(args);
+        this.FlushPendingOption();
     }
 
     internal UnitArguments(string[]? args)
     {
         this.argumentArray = args is null ? [] : (string[])args.Clone();
-        string? previousOption = null;
         foreach (var token in this.argumentArray)
         {
             ArgumentNullException.ThrowIfNull(token);
-            if (IsOptionString(token))
+            if (token.StartsWith(OptionPrefix))
             {
-                if (previousOption is not null)
-                {
-                    this.options.Add(new(previousOption, string.Empty));
-                }
-
-                previousOption = token.Trim('-');
-            }
-            else if (previousOption is not null)
-            {
-                this.options.Add(new(previousOption, token));
-                previousOption = null;
+                this.AddOption(token.Trim(OptionPrefix));
             }
             else
             {
-                this.values.Add(token);
+                this.AddValue(token);
             }
         }
 
-        if (previousOption is not null)
-        {
-            this.options.Add(new(previousOption, string.Empty));
-        }
+        this.FlushPendingOption();
     }
 
     /// <summary>
@@ -83,12 +77,11 @@ public class UnitArguments
     /// <returns><c>true</c> if the option was found; otherwise, <c>false</c>.</returns>
     public bool TryGetOptionValue(string optionName, [MaybeNullWhen(false)] out string optionValue)
     {
-        var span = CollectionsMarshal.AsSpan(this.options);
-        for (var i = 0; i < span.Length; i++)
+        foreach (ref readonly var x in CollectionsMarshal.AsSpan(this.options))
         {
-            if (span[i].Key.Equals(optionName, DefaultStringComparison))
+            if (x.OptionName.Equals(optionName, DefaultStringComparison))
             {
-                optionValue = span[i].Value;
+                optionValue = x.OptionValue;
                 return true;
             }
         }
@@ -122,21 +115,24 @@ public class UnitArguments
     /// Gets an enumerable collection of all options and their associated values.
     /// </summary>
     /// <returns>An enumerable of option name and value pairs.</returns>
-    public IEnumerable<(string OptionName, string OptionValue)> GetOptions()
+    public IEnumerable<(string OptionName, string OptionValue)> GetOptions() => this.options;
+
+    private static string RemoveQuotes(ReadOnlySpan<char> value)
     {
-        foreach (var x in this.options)
+        if (value.Length >= 6 && value.StartsWith("\"\"\"", StringComparison.Ordinal) && value.EndsWith("\"\"\"", StringComparison.Ordinal))
         {
-            yield return (x.Key, x.Value);
+            value = value[3..^3];
         }
+        else if (value.Length >= 2 && value[0] == value[^1] && (value[0] == Quote || value[0] == SingleQuote))
+        {
+            value = value[1..^1];
+        }
+
+        return value.ToString();
     }
 
-    private static bool IsOptionString(string text) => text.StartsWith(OptionPrefix);
-
-    private static List<Range> FormatArguments(string arg)
+    private void ParseArguments(ReadOnlySpan<char> span)
     {
-        var span = arg.AsSpan();
-        var list = new List<Range>();
-
         var start = 0;
         var position = 0;
         var nextPosition = 0;
@@ -276,18 +272,10 @@ public class UnitArguments
             continue;
 
 AddString:
-            if (start < position)
-            { // Add string
-                var s = span[start..position].Trim();
-                if (s.Length > 0)
-                {
-                    list.Add(start..position);
-                }
-            }
-
+            this.AddString(span[start..position]);
             if (currentChar == Separator)
             {
-                list.Add(position..(position + 1));
+                this.AddString(span.Slice(position, 1));
                 position++;
                 nextPosition++;
             }
@@ -296,84 +284,52 @@ AddString:
             position = nextPosition;
         }
 
-        if (start < position && position <= span.Length)
-        { // Add string
-            var s = span[start..position].Trim();
-            if (s.Length > 0)
-            {
-                list.Add(start..position);
-            }
-        }
-
-        return list;
+        this.AddString(span[start..]);
     }
 
-    private void Initialize(string? args)
+    private void AddString(ReadOnlySpan<char> text)
     {
-        if (string.IsNullOrEmpty(args))
+        text = text.Trim();
+        if (text.IsEmpty)
         {
             return;
         }
 
-        this.rawArguments = args;
-        string? previousOption = null;
-
-        foreach (var range in FormatArguments(args))
-        {
-            var x = args.AsSpan(range).Trim();
-            if (x[0] == OptionPrefix)
-            {// -option
-                if (previousOption != null)
-                {
-                    AddOptionAndValue(previousOption, string.Empty); // Previous option
-                    previousOption = null;
-                }
-
-                previousOption = x.Trim('-').ToString();
-            }
-            else
-            {// value
-                if (previousOption != null)
-                {// -option value
-                    AddOptionAndValue(previousOption, ProcessValueString(x));
-                    previousOption = null;
-                }
-                else
-                {// value
-                    this.values.Add(ProcessValueString(x));
-                }
-            }
+        if (text[0] == OptionPrefix)
+        {// -option
+            this.AddOption(text.Trim(OptionPrefix).ToString());
         }
-
-        if (previousOption != null)
-        {
-            AddOptionAndValue(previousOption, string.Empty); // Previous option
+        else
+        {// value
+            this.AddValue(RemoveQuotes(text));
         }
+    }
 
-        void AddOptionAndValue(string option, string value)
-        {
-            this.options.Add(new(option, value));
+    private void AddOption(string option)
+    {
+        this.FlushPendingOption();
+        this.pendingOption = option;
+    }
+
+    private void AddValue(string value)
+    {
+        if (this.pendingOption is { } option)
+        {// -option value
+            this.options.Add((option, value));
+            this.pendingOption = null;
         }
+        else
+        {// value
+            this.values.Add(value);
+        }
+    }
 
-        static string ProcessValueString(ReadOnlySpan<char> value)
-        {
-            if (value.Length >= 6 && value.StartsWith("\"\"\"", StringComparison.Ordinal) && value.EndsWith("\"\"\"", StringComparison.Ordinal))
-            {
-                return value[3..^3].ToString();
-            }
-
-            if (value.Length >= 2 && value[0] == Quote && value[^1] == Quote)
-            {
-                return value[1..^1].ToString();
-            }
-            else if (value.Length >= 2 && value[0] == SingleQuote && value[^1] == SingleQuote)
-            {
-                return value[1..^1].ToString();
-            }
-            else
-            {
-                return value.ToString();
-            }
+    private void FlushPendingOption()
+    {
+        if (this.pendingOption is { } option)
+        {// -option without a value
+            this.options.Add((option, string.Empty));
+            this.pendingOption = null;
         }
     }
 }

@@ -3,6 +3,7 @@
 using System;
 using System.Buffers;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using Arc.Threading;
 using Utf8StringInterpolation;
 
@@ -16,6 +17,10 @@ internal sealed class FileLogOutputWorker : TaskCore
     private const int MaxFlush = 10_000;
     private const int LimitLogThreshold = 10_000;
     private const int IntervalInMilliseconds = 1_000;
+    private const int MaxIdleBufferCapacity = 1024 * 1024;
+    private const int MaxPendingBytes = 4 * 1024 * 1024;
+    private const int MaxRetries = 5;
+    private const int RetryIntervalInMilliseconds = 50;
 
     private readonly SimpleLogFormatter formatter;
     private readonly LogEventQueue queue = new();
@@ -63,21 +68,29 @@ internal sealed class FileLogOutputWorker : TaskCore
         }
     }
 
-    public static async Task Process(object? obj)
-    {
-        var worker = (FileLogOutputWorker)obj!;
-
-        while (await worker.TryDelay(IntervalInMilliseconds))
+    public static Task Process(TaskCore obj)
+    {// This method occupies the dedicated thread of TaskCore: Waiting does not allocate.
+        var worker = (FileLogOutputWorker)obj;
+        bool terminate;
+        do
         {
-            await worker.FlushAsync(false).ConfigureAwait(false);
+            terminate = LogUnit.WaitForTermination(worker, IntervalInMilliseconds); // True: Flush the remaining logs and exit.
+            try
+            {
+                worker.FlushAsync(terminate).GetAwaiter().GetResult();
+            }
+            catch
+            {// A failed log must not stop the worker. The exception is reported only by an explicit flush.
+            }
         }
+        while (!terminate);
 
-        await worker.FlushAsync(true).ConfigureAwait(false); // Flush the remaining logs.
+        return Task.CompletedTask;
     }
 
-    public void Add(LogEvent logEvent, int maxQueueLength = 0)
+    public void Add(in LogEvent logEvent, int maxQueueLength = 0)
     {
-        this.queue.Enqueue(logEvent, maxQueueLength);
+        this.queue.Enqueue(in logEvent, maxQueueLength);
     }
 
     public async Task<int> FlushAsync(bool terminate)
@@ -91,19 +104,24 @@ internal sealed class FileLogOutputWorker : TaskCore
             }
 
             var total = 0;
+            var retries = terminate ? MaxRetries : 0; // There is no next flush on termination.
+            Exception? exception = null;
             while (true)
             {
-                var count = this.DequeueUtf8();
+                var count = this.DequeueUtf8(ref exception);
                 total += count;
-                if (this.buffer.WrittenCount > 0)
-                {
-                    var path = this.GetCurrentPath();
-                    if (this.directoryPath.Length > 0)
+                if (!await this.TryWriteBufferAsync().ConfigureAwait(false))
+                {// The file is probably being used by another program. The logs remain in the buffer, and are written with the next batch.
+                    if (retries > 0)
                     {
-                        PathHelper.TryCreateDirectory(this.directoryPath);
+                        retries--;
+                        await Task.Delay(RetryIntervalInMilliseconds).ConfigureAwait(false);
+                        continue;
                     }
-
-                    await PathHelper.TryAppendAllBytesAsync(path, this.buffer.WrittenMemory).ConfigureAwait(false);
+                    else if (terminate || this.buffer.WrittenCount > MaxPendingBytes)
+                    {// The file might never become writable: Discard the logs to limit the memory usage and the time to terminate.
+                        this.buffer = new();
+                    }
                 }
 
                 if (!terminate || count < MaxFlush)
@@ -112,11 +130,7 @@ internal sealed class FileLogOutputWorker : TaskCore
                 }
             }
 
-            if (terminate)
-            {
-                this.RequestTermination();
-            }
-            else
+            if (!terminate)
             {// Limit log capacity
                 this.limitLogCount += total;
                 var now = DateTime.UtcNow;
@@ -130,20 +144,20 @@ internal sealed class FileLogOutputWorker : TaskCore
                 }
             }
 
+            if (exception is not null)
+            {// The other logs have been written.
+                ExceptionDispatchInfo.Throw(exception);
+            }
+
             return total;
         }
         finally
         {
-            if (this.buffer.Capacity > 1024 * 1024)
-            {
-                this.buffer = new();
-            }
-            else
-            {
-                this.buffer.ResetWrittenCount();
-            }
-
             this.semaphore.Release();
+            if (terminate)
+            {// The worker must terminate even if the flush fails, otherwise ExecutionRoot.WaitForTerminationAsync() never completes.
+                this.RequestTermination();
+            }
         }
     }
 
@@ -179,19 +193,11 @@ internal sealed class FileLogOutputWorker : TaskCore
 
     private void LimitLogsCore(bool removeAll)
     {
-        var currentPath = this.GetCurrentPath();
-        var directory = Path.GetDirectoryName(currentPath);
-        var file = Path.GetFileName(currentPath);
-        if (directory == null || file == null)
-        {
-            return;
-        }
-
         long capacity = 0;
         List<(string Path, long Size)> files = new();
         try
         {
-            foreach (var x in Directory.EnumerateFiles(directory, this.baseFile + "*" + this.baseExtension, SearchOption.TopDirectoryOnly))
+            foreach (var x in Directory.EnumerateFiles(this.directoryPath, this.baseFile + "*" + this.baseExtension, SearchOption.TopDirectoryOnly))
             {
                 var name = Path.GetFileName(x).AsSpan();
                 if (name.Length == this.baseFile.Length + 8 + this.baseExtension.Length &&
@@ -218,7 +224,7 @@ internal sealed class FileLogOutputWorker : TaskCore
 
         files.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Path, right.Path));
         foreach (var x in files)
-        {// Delete the old logs (the file name contains the date, so the dictionary is sorted in chronological order).
+        {// Delete the old logs (the file name contains the date, so the list is sorted in chronological order).
             if (!removeAll && capacity <= this.maxCapacity)
             {
                 break;
@@ -232,18 +238,58 @@ internal sealed class FileLogOutputWorker : TaskCore
     }
 
     /// <summary>
-    /// Formats one batch into the reusable buffer while the flush semaphore is held.
+    /// Writes the buffer to the log file and clears it while the flush semaphore is held.
     /// </summary>
-    /// <returns>The number of dequeued logs.</returns>
-    private int DequeueUtf8()
+    /// <returns><see langword="true"/> if the buffer has been written; <see langword="false"/> if the file could not be written and the logs remain in the buffer.</returns>
+    private async Task<bool> TryWriteBufferAsync()
     {
-        this.buffer.ResetWrittenCount();
+        if (this.buffer.WrittenCount > 0)
+        {
+            if (this.directoryPath.Length > 0)
+            {
+                PathHelper.TryCreateDirectory(this.directoryPath);
+            }
+
+            if (!await PathHelper.TryAppendAllBytesAsync(this.GetCurrentPath(), this.buffer.WrittenMemory).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+
+        if (this.buffer.Capacity > MaxIdleBufferCapacity && this.buffer.WrittenCount < this.buffer.Capacity / 4)
+        {// Release the large buffer when it is no longer needed (it is reused while many logs are being written).
+            this.buffer = new();
+        }
+        else
+        {
+            this.buffer.ResetWrittenCount();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Formats one batch and appends it to the reusable buffer while the flush semaphore is held.
+    /// </summary>
+    /// <param name="exception">Receives the first formatting exception.</param>
+    /// <returns>The number of dequeued logs.</returns>
+    private int DequeueUtf8(ref Exception? exception)
+    {
         var writer = new Utf8StringWriter<ArrayBufferWriter<byte>>(this.buffer);
         var count = 0;
         while (count < MaxFlush && this.queue.TryDequeue(out var logEvent))
         {
             count++;
-            this.formatter.FormatUtf8(ref writer, logEvent);
+            try
+            {
+                this.formatter.FormatUtf8(ref writer, logEvent);
+            }
+            catch (Exception ex)
+            {// An invalid format string: Complete the line with the message, so that neither this log nor the others are lost.
+                exception ??= ex;
+                writer.Append(logEvent.Message);
+                writer.AppendLine();
+            }
         }
 
         writer.Flush();

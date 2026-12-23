@@ -9,7 +9,8 @@ namespace Arc.Unit;
 public interface IUnitCustomContext
 {
     /// <summary>
-    /// Configures the provided <see cref="IUnitConfigurationContext"/> after the configuration delegates of all the builders have run.
+    /// Configures the provided <see cref="IUnitConfigurationContext"/> after the configuration delegates of all the builders have run.<br/>
+    /// This method can request other custom contexts. Those which have not been requested before are configured afterwards.
     /// </summary>
     /// <param name="context">The configuration context.</param>
     void Configure(IUnitConfigurationContext context);

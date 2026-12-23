@@ -27,7 +27,8 @@ public static class PathHelper
     /// <param name="path">The destination file.</param>
     /// <param name="bytes">The bytes; keep the memory valid until completion.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>True on success. Cancellation before opening the file throws; I/O cancellation returns false.</returns>
+    /// <returns>True on success. Cancellation before opening the file throws; I/O cancellation returns false.<br/>
+    /// If the write fails, the original length of the file is restored where possible, so that the bytes can be appended again.</returns>
     public static async Task<bool> TryAppendAllBytesAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -37,7 +38,16 @@ public static class PathHelper
         {
             using var fileHandle = File.OpenHandle(path, FileMode.Append, FileAccess.Write, FileShare.Read, FileOptions.Asynchronous);
             var fileOffset = RandomAccess.GetLength(fileHandle);
-            await RandomAccess.WriteAsync(fileHandle, bytes, fileOffset, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await RandomAccess.WriteAsync(fileHandle, bytes, fileOffset, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {// Remove the bytes which were written before the failure (e.g. the disk is full).
+                RandomAccess.SetLength(fileHandle, fileOffset);
+                throw;
+            }
+
             return true;
         }
         catch
@@ -157,11 +167,9 @@ public static class PathHelper
     /// <summary>
     /// Gets a value indicating whether the process is running in a container.
     /// </summary>
-    public static bool IsRunningInContainer => runningInContainer ??= GetRunningInContainer();
+    public static bool IsRunningInContainer { get; } = GetRunningInContainer();
 
-    private static bool? runningInContainer;
-
-    private static bool GetRunningInContainer()
+    internal static bool GetRunningInContainer()
     {
         if (string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase))
         {

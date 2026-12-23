@@ -3,20 +3,36 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// The default <see cref="ILogger{TLogSource}"/> implementation which delegates to <see cref="ILogService"/>.
+/// The default <see cref="ILogger{TLogSource}"/> implementation, which obtains writers from the <see cref="LogBrokerTable"/> of the source type.
 /// </summary>
+/// <remarks>If the application replaces <see cref="ILogService"/>, <see cref="GetWriter(LogLevel)"/> delegates to it.</remarks>
 /// <typeparam name="TLogSource">The log source type.</typeparam>
 internal sealed class LoggerFactory<TLogSource> : ILogger<TLogSource>
 {
     public LoggerFactory(ILogService logService)
     {
         this.logService = logService;
+        this.brokerTable = (logService as LogService)?.LogUnit.GetBrokerTable(typeof(TLogSource));
     }
 
     public LogWriter? GetWriter(LogLevel logLevel = LogLevel.Information)
-        => this.logService.GetWriter<TLogSource>(logLevel);
+    {
+        if (this.brokerTable is null)
+        {
+            return this.logService.GetWriter<TLogSource>(logLevel);
+        }
+
+        var broker = this.brokerTable.GetBroker(logLevel);
+        if (broker is null)
+        {
+            return default;
+        }
+
+        return new(this.logService, broker);
+    }
 
     private readonly ILogService logService;
+    private readonly LogBrokerTable? brokerTable;
 }
 
 /// <summary>
@@ -28,16 +44,15 @@ internal sealed class LoggerFactory<TLogSource> : ILogger<TLogSource>
 /// </remarks>
 internal sealed class LoggerFactory : ILogger
 {
-    public LoggerFactory(ILogService logService, LogUnit logUnit, Type logSourceType)
+    public LoggerFactory(ILogService logService, LogBrokerTable brokerTable)
     {
         this.logService = logService;
-        this.logUnit = logUnit;
-        this.logSourceType = logSourceType;
+        this.brokerTable = brokerTable;
     }
 
     public LogWriter? GetWriter(LogLevel logLevel = LogLevel.Information)
     {
-        var broker = this.logUnit.GetLogBroker(this.logSourceType, logLevel);
+        var broker = this.brokerTable.GetBroker(logLevel);
         if (broker is null)
         {
             return default;
@@ -47,6 +62,5 @@ internal sealed class LoggerFactory : ILogger
     }
 
     private readonly ILogService logService;
-    private readonly LogUnit logUnit;
-    private readonly Type logSourceType;
+    private readonly LogBrokerTable brokerTable;
 }

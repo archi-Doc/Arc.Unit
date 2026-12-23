@@ -194,9 +194,10 @@ public sealed class UnitContext
     {
         this.ServiceProvider = serviceProvider;
         this.optionTypeToInstance = builderContext.OptionTypeToInstance;
-        this.Radio = serviceProvider.GetRequiredService<LocalRadio>();
         this.InstanceCreationTypes = builderContext.InstanceCreationSet.ToArray();
+        this.LogOutputResolvers = builderContext.LogOutputResolvers.ToArray(); // Set before a service is created, since LogUnit copies it if the service depends on a logger.
 
+        this.Radio = serviceProvider.GetRequiredService<LocalRadio>();
         this.ExecutionRoot = serviceProvider.GetRequiredService<ExecutionRoot>();
         var options = serviceProvider.GetRequiredService<UnitOptions>();
         options.CopyFrom(builderContext);
@@ -208,8 +209,6 @@ public sealed class UnitContext
         {
             this.CommandTypesByGroup[x.Key] = x.Value.ToArray();
         }
-
-        this.LogOutputResolvers = builderContext.LogOutputResolvers.ToArray();
     }
 
     internal void AddRadio(UnitBase unit)

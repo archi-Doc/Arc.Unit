@@ -32,7 +32,8 @@ public interface IFileLogOutput
 /// <see cref="ILogOutput"/> which writes logs to a file (one file per day).<br/>
 /// Logs are buffered and written by a background worker, and the total capacity is limited by <see cref="FileLogOutputOptions.MaxLogCapacityInMegabytes"/>.
 /// </summary>
-/// <remarks>Each log output must own a distinct path. Writes are best-effort and failed batches are not retried.
+/// <remarks>Each log output must own a distinct path. Writes are best-effort: If the file cannot be written (e.g. another program is using it),
+/// the logs are kept and written by a later flush, but they are discarded when they exceed 4 MB. A terminating flush retries for a short time, and then discards them.
 /// Normal flushes process up to 10,000 events; terminating flushes close the queue and drain accepted events.</remarks>
 /// <typeparam name="TOptions">The type of options which determines the file path and the behavior.</typeparam>
 public class FileLogOutput<TOptions> : BufferedLogOutput, IFileLogOutput
@@ -55,6 +56,10 @@ public class FileLogOutput<TOptions> : BufferedLogOutput, IFileLogOutput
         this.worker = new(root, options);
         this.options = options;
         this.worker.SendSignal(ExecutionSignal.Start);
+        if (logUnit.IsTerminated)
+        {// LogUnit.FlushAndTerminateAsync() did not find this worker, and nothing else terminates it.
+            _ = this.worker.FlushAsync(true);
+        }
     }
 
     /// <inheritdoc/>
@@ -68,7 +73,7 @@ public class FileLogOutput<TOptions> : BufferedLogOutput, IFileLogOutput
     /// <inheritdoc/>
     public override void Output(LogEvent logEvent)
     {
-        this.worker.Add(logEvent, this.options.MaxQueueLength);
+        this.worker.Add(in logEvent, this.options.MaxQueueLength);
     }
 
     /// <inheritdoc/>

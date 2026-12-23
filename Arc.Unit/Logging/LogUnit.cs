@@ -24,7 +24,11 @@ public class LogUnit
     /// <summary>
     /// Gets the global log timestamp offset in ticks.
     /// </summary>
-    internal static long OffsetTicks { get; private set; }
+    internal static long OffsetTicks
+    {// Usually set by another thread, and a 64-bit value must not be torn on a 32-bit platform.
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    }
 
     /// <summary>
     /// Sets a global timestamp offset applied by the logging pipeline.
@@ -78,9 +82,10 @@ public class LogUnit
 
     private readonly IServiceProvider serviceProvider;
     private readonly LogOutputResolver[] logOutputResolvers;
-    private readonly ConcurrentDictionary<LogSourceLevelPair, LogBroker?> brokers = new();
+    private readonly ConcurrentDictionary<Type, LogBrokerTable> brokerTables = new();
     private readonly Lock flushTargetsLock = new();
     private BufferedLogOutput[] flushTargets = [];
+    private bool isTerminated;
 
     #endregion
 
@@ -98,6 +103,21 @@ public class LogUnit
     /// Gets the root <see cref="ILogService"/> from dependency injection.
     /// </summary>
     public ILogService RootLogService => field ??= this.serviceProvider.GetRequiredService<ILogService>();
+
+    /// <summary>
+    /// Gets a value indicating whether <see cref="FlushAndTerminateAsync()"/> was called.<br/>
+    /// An output must check this after creating its worker, and terminate the worker by itself if it was too late to be flushed.
+    /// </summary>
+    internal bool IsTerminated
+    {
+        get
+        {
+            lock (this.flushTargetsLock)
+            {// If this returns false, the terminating flush starts later and finds the worker.
+                return this.isTerminated;
+            }
+        }
+    }
 
     /// <summary>
     /// Registers a buffered output so it participates in future flush operations.
@@ -122,7 +142,7 @@ public class LogUnit
                 }
             }
 
-            Volatile.Write(ref this.flushTargets, [.. this.flushTargets, logOutput]);
+            this.flushTargets = [.. this.flushTargets, logOutput];
             return true;
         }
     }
@@ -149,33 +169,70 @@ public class LogUnit
         => root.IndependentGroup.GetOrAddGroup(IsWorkerGroupIndependent, WorkerGroupName);
 
     /// <summary>
-    /// Gets or creates a cached <see cref="LogBroker"/> for the specified source type and level.
+    /// Blocks the dedicated thread of the worker without allocation, until the time elapses or the termination is requested.
     /// </summary>
-    /// <typeparam name="TLogSource">The log source marker type.</typeparam>
-    /// <param name="logLevel">The minimum level represented by the broker key.</param>
-    /// <returns>
-    /// A resolved <see cref="LogBroker"/> when an output can be resolved; otherwise <see langword="null"/>.
-    /// </returns>
-    internal LogBroker? GetLogBroker<TLogSource>(LogLevel logLevel)
-        => this.GetLogBroker(typeof(TLogSource), logLevel);
+    /// <param name="worker">The worker.</param>
+    /// <param name="milliseconds">The time to wait in milliseconds.</param>
+    /// <returns><see langword="true"/> if the worker must flush the remaining logs and exit.</returns>
+    internal static bool WaitForTermination(TaskCore worker, int milliseconds)
+    {
+        try
+        {
+            return worker.CancellationToken.WaitHandle.WaitOne(milliseconds);
+        }
+        catch (ObjectDisposedException)
+        {// Another thread disposed the worker while it was writing logs.
+            return true;
+        }
+    }
 
     /// <summary>
-    /// Gets or creates a cached <see cref="LogBroker"/> for the specified source type and level.
+    /// Gets or creates the cached <see cref="LogBrokerTable"/> for the specified source type.
     /// </summary>
     /// <param name="logSourceType">The log source marker type.</param>
-    /// <param name="logLevel">The minimum level represented by the broker key.</param>
+    /// <returns>The <see cref="LogBrokerTable"/> shared by the loggers of the source type.</returns>
+    internal LogBrokerTable GetBrokerTable(Type logSourceType)
+        => this.brokerTables.GetOrAdd(
+            logSourceType,
+            static (logSourceType, logUnit) => new(logUnit, logSourceType), // Static lambda: no closure is allocated.
+            this);
+
+    /// <summary>
+    /// Runs the resolvers for the specified source type and level (the result is cached by <see cref="LogBrokerTable"/>).
+    /// </summary>
+    /// <param name="logSourceType">The log source marker type.</param>
+    /// <param name="logLevel">The log level.</param>
     /// <returns>
     /// A resolved <see cref="LogBroker"/> when an output can be resolved; otherwise <see langword="null"/>.
     /// </returns>
-    internal LogBroker? GetLogBroker(Type logSourceType, LogLevel logLevel)
-        => this.brokers.GetOrAdd(
-            new(logSourceType, logLevel),
-            static (pair, logUnit) => logUnit.ResolveLogBroker(pair), // Static lambda: no closure is allocated.
-            this);
+    internal LogBroker? ResolveLogBroker(Type logSourceType, LogLevel logLevel)
+    {
+        var context = new LogOutputResolverContext(logSourceType, logLevel);
+        foreach (var x in this.logOutputResolvers)
+        {
+            x(context);
+        }
+
+        if (context.LogOutputType is not null &&
+            this.serviceProvider.GetService(context.LogOutputType) is ILogOutput logOutput)
+        {
+            var logFilter = context.LogFilterType is null ?
+                null : (ILogFilter)this.serviceProvider.GetRequiredService(context.LogFilterType);
+            return new LogBroker(logSourceType, logLevel, logOutput, logFilter);
+        }
+
+        return default;
+    }
 
     private Task FlushTargets(bool terminate, bool consoleOnly)
     {
-        var targets = Volatile.Read(ref this.flushTargets);
+        BufferedLogOutput[] targets;
+        lock (this.flushTargetsLock)
+        {
+            this.isTerminated |= terminate;
+            targets = this.flushTargets;
+        }
+
         Task? first = null;
         List<Task>? pending = null;
         foreach (var target in targets)
@@ -212,25 +269,5 @@ public class LogUnit
         }
 
         return pending is not null ? Task.WhenAll(pending) : first ?? Task.CompletedTask;
-    }
-
-    private LogBroker? ResolveLogBroker(LogSourceLevelPair pair)
-    {
-        var context = new LogOutputResolverContext(pair);
-        var resolvers = this.logOutputResolvers;
-        for (var i = 0; i < resolvers.Length; i++)
-        {
-            resolvers[i](context);
-        }
-
-        if (context.LogOutputType is not null &&
-            this.serviceProvider.GetService(context.LogOutputType) is ILogOutput logOutput)
-        {
-            var logFilter = context.LogFilterType is null ?
-                null : (ILogFilter)this.serviceProvider.GetRequiredService(context.LogFilterType);
-            return new LogBroker(pair.LogSourceType, pair.LogLevel, logOutput, logFilter);
-        }
-
-        return default;
     }
 }

@@ -35,12 +35,15 @@ public class ConsoleLogOutput : BufferedLogOutput
         EnableVirtualTerminalProcessing();
 
         this.Formatter = new(options.FormatterOptions);
+        this.options = options;
         if (options.EnableBuffering)
         {
             this.worker = new(root, this);
+            if (logUnit.IsTerminated)
+            {// LogUnit.FlushAndTerminateAsync() did not find this worker, and nothing else terminates it.
+                _ = this.worker.FlushAsync(true);
+            }
         }
-
-        this.options = options;
     }
 
     /// <inheritdoc/>
@@ -50,11 +53,11 @@ public class ConsoleLogOutput : BufferedLogOutput
         if (worker is null)
         {
             // Console output might cause unexpected exceptions after the console window is closed (IConsoleService handles them).
-            this.Formatter.FormatAndWriteLine(logEvent.LogService.ConsoleService, logEvent);
+            this.Formatter.FormatAndWriteLine(logEvent.LogService.ConsoleService, in logEvent);
             return;
         }
 
-        worker.Add(logEvent, this.options.MaxQueueLength);
+        worker.Add(in logEvent, this.options.MaxQueueLength);
     }
 
     /// <inheritdoc/>

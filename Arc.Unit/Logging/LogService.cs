@@ -29,12 +29,12 @@ internal sealed class LogService : ILogService
     public ILogger GetLogger(Type logSourceType)
     {
         ArgumentNullException.ThrowIfNull(logSourceType);
-        return new LoggerFactory(this, this.LogUnit, logSourceType);
+        return new LoggerFactory(this, this.LogUnit.GetBrokerTable(logSourceType));
     }
 
     public LogWriter? GetWriter<TLogSource>(LogLevel logLevel = LogLevel.Information)
     {
-        var broker = this.LogUnit.GetLogBroker<TLogSource>(logLevel);
+        var broker = this.LogUnit.GetBrokerTable(typeof(TLogSource)).GetBroker(logLevel);
         if (broker is null)
         {
             return default;

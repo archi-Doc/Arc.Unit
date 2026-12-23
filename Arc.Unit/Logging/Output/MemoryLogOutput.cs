@@ -29,7 +29,6 @@ public class MemoryLogOutput : ILogOutput
     {
         lock (this.syncObject)
         {
-            this.staging.ResetWrittenCount();
             try
             {
                 var writer = new Utf8StringInterpolation.Utf8StringWriter<System.Buffers.ArrayBufferWriter<byte>>(this.staging);
