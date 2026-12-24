@@ -3,8 +3,12 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Discards output and returns successful empty input, or Canceled for an already-canceled token.
+/// An <see cref="IConsoleService"/> which discards all the output, and returns an empty line immediately for each read.
 /// </summary>
+/// <remarks>
+/// Register it to run an application without a console: <c>context.AddSingleton&lt;IConsoleService, EmptyConsoleService&gt;()</c>.<br/>
+/// A loop which reads until the end of the input does not end, because <see cref="ReadLineAsync(CancellationToken)"/> returns <see cref="InputResultKind.Success"/> until the token is canceled.
+/// </remarks>
 public sealed class EmptyConsoleService : IConsoleService
 {
     private static readonly Task<InputResult> EmptyInput = Task.FromResult(new InputResult(InputResultKind.Success));

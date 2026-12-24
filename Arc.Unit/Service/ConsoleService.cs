@@ -5,16 +5,18 @@ using System.Buffers;
 namespace Arc.Unit;
 
 /// <summary>
-/// The default <see cref="IConsoleService"/> which reads from and writes to <see cref="Console"/>.<br/>
-/// Exceptions are ignored, since console operations may fail after the console window is closed.
+/// The default <see cref="IConsoleService"/>, which uses <see cref="Console"/>. It does not throw even if the console is not available.
 /// </summary>
+/// <remarks>
+/// Colors are written as escape sequences, even if the output is redirected to a file. Set <see cref="EnableColor"/> to <see langword="false"/> to write plain text.
+/// </remarks>
 public class ConsoleService : IConsoleService
 {
     private static readonly Lock ReadLock = new();
     private static LineRead? lastRead; // Shared by all the instances, since Console.In is process-wide.
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="ConsoleService"/> class.
+    /// Initializes a new instance of the <see cref="ConsoleService"/> class, and enables escape sequences in the Windows console.
     /// </summary>
     public ConsoleService()
     {
@@ -58,8 +60,10 @@ public class ConsoleService : IConsoleService
     }
 
     /// <inheritdoc/>
-    /// <remarks>This method does not block the calling thread. The console cannot abort a read in progress,
-    /// so a canceled call returns immediately and leaves the read to the next call (the line is not lost).</remarks>
+    /// <remarks>
+    /// This method does not block the calling thread. If it is canceled, the console continues to read in the background, and the next call receives the line, so no input is lost.
+    /// If several calls wait at the same time, each line is received by one of them.
+    /// </remarks>
     public async Task<InputResult> ReadLineAsync(CancellationToken cancellationToken = default)
     {
         try

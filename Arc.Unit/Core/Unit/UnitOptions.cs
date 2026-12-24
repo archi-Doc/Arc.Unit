@@ -3,12 +3,15 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Holds the basic unit information determined during the build process (registered as a singleton service).
+/// The name and the directories of the unit. Inject this class to read them.
 /// </summary>
+/// <remarks>
+/// The values are set during the build through <see cref="IUnitPreConfigurationContext"/>, and are read-only afterwards.
+/// </remarks>
 public record class UnitOptions
 {
     /// <summary>
-    /// Initializes a new instance of the <see cref="UnitOptions"/> class.
+    /// Initializes a new instance of the <see cref="UnitOptions"/> class. The DI container creates the instance used by the unit.
     /// </summary>
     public UnitOptions()
     {
@@ -22,17 +25,17 @@ public record class UnitOptions
     }
 
     /// <summary>
-    /// Gets the unit name.
+    /// Gets the unit name. The default is the name of the entry assembly.
     /// </summary>
     public string UnitName { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Gets the directory path where the program is located.
+    /// Gets the program directory. The default is the current directory at the time of the build.
     /// </summary>
     public string ProgramDirectory { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Gets the directory path used for data storage (empty if not specified).
+    /// Gets the directory for the data of the application. The default is an empty string.
     /// </summary>
     public string DataDirectory { get; private set; } = string.Empty;
 }

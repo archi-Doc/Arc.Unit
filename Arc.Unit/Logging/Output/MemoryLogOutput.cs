@@ -3,8 +3,24 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Stores UTF-8 log lines in reusable circular storage. Oldest lines are evicted when the byte limit is exceeded.
+/// Keeps the formatted logs in memory as UTF-8 text, for example to check them in a test or to display the recent logs.
 /// </summary>
+/// <remarks>
+/// The oldest logs are removed when the size exceeds <see cref="MemoryLogOutputOptions.MaxRetainedBytes"/>. All the members are thread-safe.
+/// </remarks>
+/// <example>
+/// <code>
+/// <![CDATA[
+/// // In Configure()
+/// context.ClearLogOutputResolvers();
+/// context.AddLogOutputResolver(x => x.SetOutput<MemoryLogOutput>());
+///
+/// // After the build
+/// var output = product.Context.ServiceProvider.GetRequiredService<MemoryLogOutput>();
+/// var text = System.Text.Encoding.UTF8.GetString(output.ToUtf8Array());
+/// ]]>
+/// </code>
+/// </example>
 public class MemoryLogOutput : ILogOutput
 {
     private readonly MemoryLogOutputOptions options;
@@ -16,8 +32,10 @@ public class MemoryLogOutput : ILogOutput
     private int head;
     private int used;
 
-    /// <summary>Initializes a new instance of the <see cref="MemoryLogOutput"/> class.</summary>
-    /// <param name="options">Formatting and retained-byte limits.</param>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MemoryLogOutput"/> class.
+    /// </summary>
+    /// <param name="options">The options.</param>
     public MemoryLogOutput(MemoryLogOutputOptions options)
     {
         this.options = options;
@@ -69,7 +87,9 @@ public class MemoryLogOutput : ILogOutput
         }
     }
 
-    /// <summary>Clears retained logs. Storage is reused by subsequent writes.</summary>
+    /// <summary>
+    /// Removes all the logs. The memory is kept, and is used again for new logs.
+    /// </summary>
     public void Clear()
     {
         lock (this.syncObject)
@@ -80,8 +100,10 @@ public class MemoryLogOutput : ILogOutput
         }
     }
 
-    /// <summary>Copies retained UTF-8 lines in input order.</summary>
-    /// <returns>An independent byte array, or the shared empty array if no logs are retained.</returns>
+    /// <summary>
+    /// Copies the logs into an array, from the oldest to the newest. Each log ends with a line terminator.
+    /// </summary>
+    /// <returns>The UTF-8 text, or an empty array if there are no logs.</returns>
     public byte[] ToUtf8Array()
     {
         lock (this.syncObject)

@@ -3,15 +3,18 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// <see cref="ILogOutput"/> which writes logs to both <see cref="ConsoleLogOutput"/> and <see cref="FileLogOutput{TOptions}"/>.
+/// A log output which writes the logs to both <see cref="ConsoleLogOutput"/> and <see cref="FileLogOutput{TOptions}"/> of <see cref="FileLogOutputOptions"/>.
 /// </summary>
+/// <remarks>
+/// It has no options of its own. Set <see cref="ConsoleLogOutputOptions"/> and <see cref="FileLogOutputOptions"/>.
+/// </remarks>
 public class ConsoleAndFileLogOutput : ILogOutput
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="ConsoleAndFileLogOutput"/> class.
     /// </summary>
-    /// <param name="consoleLogOutput"><see cref="ConsoleLogOutput"/>.</param>
-    /// <param name="fileLogOutput"><see cref="FileLogOutput{TOptions}"/> of <see cref="FileLogOutputOptions"/>.</param>
+    /// <param name="consoleLogOutput">The console output, which is injected by the DI container.</param>
+    /// <param name="fileLogOutput">The file output, which is injected by the DI container.</param>
     public ConsoleAndFileLogOutput(ConsoleLogOutput consoleLogOutput, FileLogOutput<FileLogOutputOptions> fileLogOutput)
     {
         this.consoleLogOutput = consoleLogOutput;

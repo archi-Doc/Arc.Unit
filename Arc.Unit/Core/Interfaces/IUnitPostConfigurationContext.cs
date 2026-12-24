@@ -3,12 +3,15 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Provides contextual information and configuration methods used during the post-configuration phase of a unit.
+/// The context of <see cref="UnitBuilder.PostConfigure(Action{IUnitPostConfigurationContext})"/>. The service provider is available, and services can no longer be registered.
 /// </summary>
 public interface IUnitPostConfigurationContext : IUnitPreConfigurationContext, IUnitCommandContext
 {
     /// <summary>
-    /// Gets <see cref="IServiceProvider"/>.
+    /// Gets the root service provider of the unit.
     /// </summary>
+    /// <remarks>
+    /// A service which is resolved here is created before the remaining delegates run, so it may read options which have not been set yet.
+    /// </remarks>
     IServiceProvider ServiceProvider { get; }
 }

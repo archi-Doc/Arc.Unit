@@ -5,18 +5,20 @@ using CrossChannel;
 namespace Arc.Unit;
 
 /// <summary>
-/// An interface for the preparation process of unit objects.
+/// Implement this interface in a <see cref="UnitBase"/> class to prepare the unit before the application starts.
 /// </summary>
-/// <remarks>The caller chooses notification order and frequency; Arc.Unit does not enforce them.</remarks>
+/// <remarks>
+/// The units run concurrently, so do not rely on the result of another unit in the same notification.<br/>
+/// Implement the method as <see langword="async"/>, or return a failed task to report an error. If it throws before returning a task, the following units are not called.
+/// </remarks>
 [RadioService]
 public interface IUnitPreparable : IRadioService
 {
     /// <summary>
-    /// Performs the initialization process for unit objects.<br/>
-    /// This method is called once at the very beginning.
+    /// Prepares the unit. This is called by <see cref="UnitContext.SendPrepareAsync(CancellationToken)"/>, once before the other notifications.
     /// </summary>
-    /// <param name="unitContext">the <see cref="UnitContext"/> associated with this operation.</param>
-    /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-    /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
+    /// <param name="unitContext">The context of the unit.</param>
+    /// <param name="cancellationToken">The token passed to <see cref="UnitContext.SendPrepareAsync(CancellationToken)"/>.</param>
+    /// <returns>A task which completes when the unit is prepared.</returns>
     public Task PrepareAsync(UnitContext unitContext, CancellationToken cancellationToken);
 }

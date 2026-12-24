@@ -3,26 +3,26 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Represents the result of an input operation, containing either the input text or an indication of why the input was not completed.
+/// The result of <see cref="IConsoleService.ReadLineAsync(CancellationToken)"/>. Use <see cref="Text"/> if <see cref="IsSuccess"/> is <see langword="true"/>.
 /// </summary>
 public readonly struct InputResult
 {
     /// <summary>
-    /// The kind of result, indicating whether the input was successful, canceled, terminated, or 'No'.
+    /// The kind of the result.
     /// </summary>
     public readonly InputResultKind Kind;
 
     /// <summary>
-    /// Gets the input text. Returns an empty string if no text is available.
+    /// Gets the input text. It is an empty string if the input was not successful, or if the line was empty.
     /// </summary>
     public string Text => this.text ?? string.Empty;
 
     private readonly string? text;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="InputResult"/> struct with successful input text.
+    /// Initializes a new instance of the <see cref="InputResult"/> struct for a successful input.
     /// </summary>
-    /// <param name="text">The input text that was successfully captured.</param>
+    /// <param name="text">The input text.</param>
     public InputResult(string text)
     {
         this.Kind = InputResultKind.Success;
@@ -30,35 +30,38 @@ public readonly struct InputResult
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="InputResult"/> struct with a specific result kind.
+    /// Initializes a new instance of the <see cref="InputResult"/> struct without text.
     /// </summary>
-    /// <param name="kind">The kind of result indicating why the input operation completed.</param>
+    /// <param name="kind">The kind of the result.</param>
     public InputResult(InputResultKind kind)
     {
         this.Kind = kind;
     }
 
     /// <summary>
-    /// Gets a value indicating whether the input operation was successful.
+    /// Gets a value indicating whether the input was successful, and <see cref="Text"/> can be used.
     /// </summary>
     public bool IsSuccess => this.Kind == InputResultKind.Success;
 
     /// <summary>
-    /// Gets a value indicating whether the input operation returned 'No'.
+    /// Gets a value indicating whether the user answered 'No'.
     /// </summary>
     public bool IsNo => this.Kind == InputResultKind.No;
 
     /// <summary>
-    /// Gets a value indicating whether the input operation was canceled.
+    /// Gets a value indicating whether the input was canceled.
     /// </summary>
     public bool IsCanceled => this.Kind == InputResultKind.Canceled;
 
     /// <summary>
-    /// Gets a value indicating whether the input operation was terminated.
+    /// Gets a value indicating whether the input ended or failed, and no more input can be expected.
     /// </summary>
     public bool IsTerminated => this.Kind == InputResultKind.Terminated;
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Gets the input text, or the name of <see cref="Kind"/> if the input was not successful.
+    /// </summary>
+    /// <returns>The text.</returns>
     public override string ToString()
     {
         if (this.IsSuccess)

@@ -1,136 +1,202 @@
-## Arc.Unit = Builder + Product(Instance) + Function
+# Arc.Unit
 
-[![Nuget](https://img.shields.io/nuget/v/Arc.Unit)](https://www.nuget.org/packages/Arc.Unit/)
-[![License](https://img.shields.io/github/license/archi-Doc/Arc.Unit)](https://github.com/archi-Doc/Arc.Unit/blob/main/LICENSE)
+[![NuGet](https://img.shields.io/nuget/v/Arc.Unit)](https://www.nuget.org/packages/Arc.Unit) [![Build, Test and Native AOT](https://github.com/archi-Doc/Arc.Unit/actions/workflows/dotnet.yml/badge.svg)](https://github.com/archi-Doc/Arc.Unit/actions/workflows/dotnet.yml) [![License](https://img.shields.io/github/license/archi-Doc/Arc.Unit)](https://github.com/archi-Doc/Arc.Unit/blob/main/LICENSE)
 
-**Arc.Unit** is an independent unit of function and dependency (a lightweight alternative to the .NET Generic Host).
+A small application framework for .NET. It provides dependency injection, configuration, lifecycle notifications, logging, and console access. It is a lightweight alternative to the .NET Generic Host.
 
-- **Builder**: `UnitBuilder` collects configuration delegates and registers services.
-- **Product**: `UnitBuilder.Build()` creates the DI container and returns a `UnitProduct`.
-- **Function**: classes derived from `UnitBase` receive lifecycle notifications through the shared `UnitContext`.
+## Contents
 
-Features:
-
-- Three configuration phases (pre-configuration, configuration, post-configuration).
-- Composable builders: `AddBuilder()` merges another builder, and each builder is processed only once.
-- Lifecycle notifications: Prepare, Load, Start, Stop, Save and Terminate.
-- Options: update shared option objects without replacing injected instances.
-- Logging: console/file/memory outputs, per source/level resolvers, and filters.
-- Command-line arguments (`UnitArguments`) and command registration for [SimpleCommandLine](https://github.com/archi-Doc/SimpleCommandLine).
-- Console abstraction (`IConsoleService`) which can be replaced for tests.
-
-Work in progress.
-
-API names were revised in this version. See [Arc.Unit Renaming](/doc/Arc.Unit%20Renaming.md) to migrate existing code.
-
-
-
-## Table of Contents
-
-- [Installation](#installation)
+- [Overview](#overview)
 - [Quick Start](#quick-start)
-- [UnitBuilder](#unitbuilder)
-- [UnitBase and the lifecycle](#unitbase-and-the-lifecycle)
-- [Options](#options)
-- [Logging](#logging)
-- [Command-line arguments](#command-line-arguments)
-- [Commands](#commands)
-- [Console service](#console-service)
-- [Native AOT](#native-aot)
-- [Samples](#samples)
-- [Performance and concurrency](#performance-and-concurrency)
-- [Build and tests](#build-and-tests)
-- [License](#license)
+- [Features](#features): [Builder and Phases](#builder-and-phases), [Reusable Units](#reusable-units), [Units and Lifecycle](#units-and-lifecycle), [Options](#options), [Logging](#logging), [Log Outputs](#log-outputs), [Filters and Custom Outputs](#filters-and-custom-outputs), [Command-Line Arguments](#command-line-arguments), [Commands](#commands), [Console Service](#console-service), [Generic Host](#generic-host), [Trimming and NativeAOT](#trimming-and-nativeaot), [Helpers](#helpers)
+- [Notes](#notes): [Common Mistakes](#common-mistakes), [Shutdown](#shutdown), [Exceptions](#exceptions), [State and Concurrency](#state-and-concurrency)
+- [Other Information](#other-information)
 
+## Overview
 
+**Unit = Builder + Product (Instance) + Function**
 
-## Installation
+| Part | Class | Role |
+| --- | --- | --- |
+| Builder | `UnitBuilder` | Registers services and sets options. |
+| Product | `UnitProduct` | The result of `Build()`. It gives access to the services and the lifecycle methods. |
+| Function | Classes derived from `UnitBase` | Do the work, and are notified when the application prepares, starts, stops, and so on. |
 
-```
-dotnet add package Arc.Unit
-```
+A library can provide a unit. An application combines such units with its own services. The features are:
 
-Arc.Unit targets .NET 11 and depends on `Arc.Collections`, `Arc.CrossChannel`, `Arc.Threading`, `Microsoft.Extensions.DependencyInjection` and `Utf8StringInterpolation`. SimpleCommandLine is an optional integration used by QuickStart.
+- **Dependency injection** with `Microsoft.Extensions.DependencyInjection`.
+- **Builders that can be combined**, and that run in three clear phases.
+- **Lifecycle notifications**: prepare, load, start, stop, save, and terminate. The application decides when to send them.
+- **Options** that are shared, can be injected, and are easy to change.
+- **Logging** to the console, files, and memory. Disabled levels allocate nothing.
+- **Console service** that can be replaced, for example in tests.
+- **Command-line arguments**, and commands with [SimpleCommandLine](https://github.com/archi-Doc/SimpleCommandLine).
+- **Trimming and NativeAOT** support.
 
+The library requires **.NET 11** or later. All types are in the `Arc.Unit` namespace:
 
+| Type | Purpose |
+| --- | --- |
+| `UnitBuilder`, `UnitBuilder<TProduct>` | Configure and build a unit. **Start here.** |
+| `UnitProduct`, `UnitContext` | The built unit: services, options, and lifecycle methods. |
+| `UnitBase` | Base class of units. Implement `IUnitPreparable`, `IUnitExecutable`, or `IUnitPersistable` to be notified. |
+| `ILogger<TLogSource>` | Writes logs. |
+| `LogUnit` | Flushes logs, in particular at the end of the application. |
+| `IConsoleService` | Reads from and writes to the console. |
+
+Two other namespaces are often needed: `Arc.Threading` (`ExecutionRoot`, `TaskCore`, `TerminationOptions`) and `Microsoft.Extensions.DependencyInjection` (`GetRequiredService`, `CreateAsyncScope`). Both are installed with the package.
 
 ## Quick Start
 
-```csharp
-using Arc.Unit;
-using Arc.Threading;
-using Microsoft.Extensions.DependencyInjection;
+Create a console application and add the package:
 
-// 1. Create a builder and register the units and services.
-var builder = new UnitBuilder()
-    .Configure(context =>
-    {
-        context.AddSingletonUnit<MyUnit>(); // Registers MyUnit and creates it in CreateInstances().
-    });
-
-// 2. Build a product (the DI container is created here).
-var product = builder.Build(args);
-var context = product.Context;
-
-// 3. Create the registered instances and send the notifications.
-context.CreateInstances();
-await context.SendPrepareAsync();
-await context.SendLoadAsync();
-await context.SendStartAsync();
-
-// Main processing...
-
-await context.SendSaveAsync();
-await context.SendStopAsync();
-await context.SendTerminateAsync();
-
-// 4. Terminate the background workers and flush the logs.
-context.ExecutionRoot.RequestTermination();
-await context.ServiceProvider.GetRequiredService<LogUnit>().FlushAndTerminateAsync();
-await context.ExecutionRoot.WaitForTerminationAsync(TerminationOptions.IncludeIndependent);
+```shell
+dotnet new console -n MyApp
+cd MyApp
+dotnet add package Arc.Unit
 ```
 
+Replace `Program.cs`:
+
 ```csharp
-public class MyUnit : UnitBase, IUnitPreparable
+using Arc.Threading;
+using Arc.Unit;
+using Microsoft.Extensions.DependencyInjection;
+
+// 1. Register the services, and build the unit.
+var product = new UnitBuilder()
+    .Configure(context => context.AddSingletonUnit<GreetingUnit>())
+    .Build(args);
+
+var context = product.Context;
+var root = context.ExecutionRoot;
+Console.CancelKeyPress += (_, e) =>
+{// Ctrl+C
+    e.Cancel = true; // Do not end the process immediately.
+    root.RequestTermination(); // Cancels root.CancellationToken.
+};
+
+try
 {
-    private readonly ILogger<MyUnit> logger;
-
-    public MyUnit(UnitContext context, ILogger<MyUnit> logger)
-        : base(context) // The base constructor registers this instance for the notifications.
+    // 2. Create the units, and notify them.
+    context.CreateInstances();
+    await context.SendPrepareAsync();
+    await context.SendStartAsync();
+    try
     {
-        this.logger = logger;
+        // 3. Run the main processing.
+        var unit = context.ServiceProvider.GetRequiredService<GreetingUnit>();
+        await unit.RunAsync(root.CancellationToken);
+    }
+    finally
+    {
+        await context.SendStopAsync();
+        await context.SendTerminateAsync();
+    }
+}
+finally
+{
+    // 4. Write the remaining logs, and release all resources.
+    root.RequestTermination();
+    await context.ServiceProvider.GetRequiredService<LogUnit>().FlushAndTerminateAsync();
+    await root.WaitForTerminationAsync(TerminationOptions.IncludeIndependent);
+    await ((IAsyncDisposable)context.ServiceProvider).DisposeAsync();
+}
+
+public class GreetingUnit(UnitContext context, ILogger<GreetingUnit> logger, IConsoleService console)
+    : UnitBase(context), IUnitPreparable, IUnitExecutable
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        console.Write("Your name: ");
+        var result = await console.ReadLineAsync(cancellationToken);
+        if (result.IsSuccess)
+        {
+            console.WriteLine($"Hello, {result.Text}!");
+        }
     }
 
-    Task IUnitPreparable.PrepareAsync(UnitContext context, CancellationToken cancellationToken)
-    {
-        this.logger.GetWriter()?.Write("Unit prepared.");
-        return Task.CompletedTask;
-    }
+    async Task IUnitPreparable.PrepareAsync(UnitContext unitContext, CancellationToken cancellationToken)
+        => logger.GetWriter()?.Write("Prepared");
+
+    async Task IUnitExecutable.StartAsync(UnitContext unitContext, CancellationToken cancellationToken)
+        => logger.GetWriter()?.Write("Started");
+
+    async Task IUnitExecutable.StopAsync(UnitContext unitContext, CancellationToken cancellationToken)
+        => logger.GetWriter()?.Write("Stopped");
+
+    async Task IUnitExecutable.TerminateAsync(UnitContext unitContext, CancellationToken cancellationToken)
+        => logger.GetWriter()?.Write("Terminated");
 }
 ```
 
+Run it:
 
+```console
+> dotnet run
+12:34:56.789 [INF GreetingUnit] Prepared
+12:34:56.790 [INF GreetingUnit] Started
+Your name: Ada
+Hello, Ada!
+12:34:58.123 [INF GreetingUnit] Stopped
+12:34:58.124 [INF GreetingUnit] Terminated
+```
 
-## UnitBuilder
+How it works:
 
-`UnitBuilder` runs the registered delegates in three phases. One successful `Build()` is allowed; concurrent and reentrant builds throw. Configure a builder from one thread. A failed build can be retried, but configuration callbacks run again.
+1. `Configure` registers services in the DI container. `AddSingletonUnit` registers a unit: a singleton that also receives the lifecycle notifications. `Build` creates the container, but does not start anything.
+2. `CreateInstances` creates the units, and services are injected into their constructors. Each `Send...Async` method then calls the matching method of all units.
+3. The main processing is ordinary code. It resolves its services from `context.ServiceProvider`.
+4. `FlushAndTerminateAsync` writes the remaining logs. Without it, the last logs of a file are lost. See [Shutdown](#shutdown).
 
-| Phase | Method | Context | Typical use |
-| --- | --- | --- | --- |
-| 1. Pre-configuration | `PreConfigure()` | `IUnitPreConfigurationContext` | Read the command-line arguments, set `UnitName`/`ProgramDirectory`/`DataDirectory`, prepare options. |
-| 2. Configuration | `Configure()` | `IUnitConfigurationContext` | Register services and units, add commands, set up the log outputs. |
-| — | — | — | The `IServiceProvider` is created here. |
-| 3. Post-configuration | `PostConfigure()` | `IUnitPostConfigurationContext` | Update options with the values determined during the build (the service provider is available). |
+The other examples in this document use the same `using` directives. `builder` is a `UnitBuilder`, and `product` is the result of `Build()`.
 
-Each method can be called multiple times, and all the delegates are combined.
+## Features
 
-Builders are composable, which is the usual way to publish a reusable unit:
+### Builder and Phases
+
+`Build()` runs the registered delegates in three phases:
+
+| Phase | Use it to |
+| --- | --- |
+| 1. `PreConfigure` | Read the arguments, load settings, set the unit name and the directories, and prepare options. |
+| 2. `Configure` | Register services, units, commands, and log outputs. The DI container is created after this phase, so nothing can be registered later. |
+| 3. `PostConfigure` | Set the final values of options. Services are available from `context.ServiceProvider`. |
+
+```csharp
+var product = new UnitBuilder()
+    .PreConfigure(context => context.UnitName = "MyApp")
+    .Configure(context =>
+    {
+        context.AddSingletonUnit<MyUnit>();
+        context.AddSingleton<IMyService, MyService>();
+        context.Services.AddSingleton(TimeProvider.System);
+    })
+    .PostConfigure(context =>
+    {
+        context.SetOptions(context.GetOrCreateOptions<FileLogOutputOptions>() with { FilePath = "Logs/Log.txt" });
+    })
+    .Build(args);
+
+var service = product.Context.ServiceProvider.GetRequiredService<IMyService>();
+```
+
+- Each method can be called several times. All delegates run in the order in which they were added.
+- `AddSingleton`, `AddScoped`, and `AddTransient` work as in Microsoft DI: the last registration of a type is injected. `TryAdd...` keeps an existing registration. Use `context.Services` (`IServiceCollection`) for factories, existing objects, and open generic types.
+- `Build(string[])` takes the arguments of `Main`, and `Build(string)` splits a command line. `Build()` means no arguments: those of the process are not read automatically.
+- A builder can be built only once.
+
+These services can be injected without registration: `UnitContext`, `UnitOptions`, `ILogger<TLogSource>`, `ILogger`, `ILogService`, `LogUnit`, `IConsoleService`, `ExecutionRoot`, `LocalRadio` (CrossChannel), the product, and the log outputs with their options.
+
+### Reusable Units
+
+A reusable unit has its own builder and product, usually as nested classes:
 
 ```csharp
 public class MyUnit : UnitBase
 {
     public class Builder : UnitBuilder<Product>
-    {// Builder class for customizing dependencies.
+    {
         public Builder()
         {
             this.Configure(context => context.AddSingletonUnit<MyUnit>());
@@ -138,283 +204,492 @@ public class MyUnit : UnitBase
     }
 
     public class Product : UnitProduct
-    {// Product class for customizing behaviors.
+    {// Methods for the application
         public Product(UnitContext context)
             : base(context)
         {
         }
+
+        public async Task StartAsync()
+        {
+            this.Context.CreateInstances();
+            await this.Context.SendPrepareAsync();
+            await this.Context.SendStartAsync();
+        }
+    }
+
+    public MyUnit(UnitContext context)
+        : base(context)
+    {
     }
 }
-
-var builder = new MyUnit.Builder()
-    .Configure(context => { /* Additional configuration. */ });
-builder.AddBuilder(anotherBuilder); // Adding the same builder twice has no additional effect.
-MyUnit.Product product = builder.Build();
 ```
 
-Other members:
-
-- `SetServiceProviderFactory()`: replaces the factory which creates the `IServiceProvider`.
-- `GetBuiltProduct()`: returns the product created by `Build()`.
-- `UnitServiceProviderFactory`: uses a `UnitBuilder` as the `IServiceProviderFactory<TContainerBuilder>` of the .NET Generic Host.
-
-The services registered by default are: `UnitContext`, `UnitOptions`, `ExecutionRoot`, `RadioClass`, `IConsoleService` (`ConsoleService`), the product type, and the logging services described below.
-
-Changes to `UnitName`, `ProgramDirectory` and `DataDirectory` in `PostConfigure` are reflected in `UnitOptions` when the build completes. Register all services and commands during `Configure`; adding registrations after the provider is built cannot change that provider.
-
-`AddSingleton*`, `AddScoped*` and `AddTransient*` follow Microsoft DI lifetimes. `TryAdd*` preserves an existing registration. Dispose scopes when their work completes, and dispose the root provider after stopping workers and flushing logs. A `UnitProduct` does not own automatic shutdown or disposal.
-
-
-
-## UnitBase and the lifecycle
-
-- Inherit from **UnitBase** and implement **IUnitPreparable**, **IUnitExecutable** or **IUnitPersistable**.
-- Register it with `context.AddSingletonUnit<TUnit>()` (this also registers the type for instance creation).
-- Instances are created by `product.Context.CreateInstances()`, and each instance is registered to the notification radio by the `UnitBase` constructor.
-- Notify all the units via `product.Context.SendPrepareAsync()` and the other `Send*Async` methods.
-
-| Interface | Method | Sent by | Description |
-| --- | --- | --- | --- |
-| `IUnitPreparable` | `PrepareAsync()` | `SendPrepareAsync()` | Called once at the very beginning. |
-| `IUnitPersistable` | `LoadAsync()` | `SendLoadAsync()` | Called once after `PrepareAsync()`. Throw `PanicException` to abort. |
-| `IUnitExecutable` | `StartAsync()` | `SendStartAsync()` | Called after `LoadAsync()`; may be called multiple times. |
-| `IUnitExecutable` | `StopAsync()` | `SendStopAsync()` | Called after `StartAsync()`. |
-| `IUnitPersistable` | `SaveAsync()` | `SendSaveAsync()` | May be called multiple times. |
-| `IUnitExecutable` | `TerminateAsync()` | `SendTerminateAsync()` | Called once at the beginning of the termination process. |
-
-`UnitContext` also provides `ServiceProvider`, `ExecutionRoot` (the root of the background tasks), `Options` (`UnitOptions`), `Radio`, `CommandTypes`/`SubcommandTypes` and `IsTerminationRequested`.
-
-The table describes the intended lifecycle, not an enforced state machine. Each `Send*Async` call forwards a notification; the caller controls order, repetition and cancellation. `IsTerminationRequested` is an independent application flag: setting it does not cancel `ExecutionRoot`. Use `try/finally` around application work to ensure shutdown runs when a command throws.
-
-
-
-## Options
-
-Options are classes with a parameterless constructor; records make `with` updates convenient. `GetOrCreateOptions<TOptions>()` gets or creates an instance, and `SetOptions<TOptions>()` shallow-copies its private, public and inherited instance fields into the existing object. References inside an options object remain shared.
-
-Call `GetOrCreateOptions<TOptions>()` before the provider is built, or register the options as a singleton, to make them injectable. A new options type first requested in `PostConfigure` is kept in the context but cannot be added to the already-built provider. Finish configuration before concurrent use; updates are not atomic. Log outputs may capture settings when constructed, so configure their options before resolving them.
+Build it directly, or add it to another builder:
 
 ```csharp
-builder.PostConfigure(context =>
+MyUnit.Product product = new MyUnit.Builder().Build(args);
+await product.StartAsync();
+
+UnitProduct application = new UnitBuilder()
+    .AddBuilder(new MyUnit.Builder())
+    .Configure(context => context.AddSingleton<IMyService, MyService>())
+    .Build(args);
+```
+
+- In each phase, the delegates of the added builders run first. The application can therefore override their settings.
+- The same builder object runs only once, even if several builders add it. Two objects of the same class both run.
+- Only the builder that calls `Build()` creates its product. The products of added builders are not registered.
+- To share configuration data between builders, implement `IUnitCustomContext` and call `context.GetCustomContext<TContext>()`. Its `Configure` method runs once, after all `Configure` delegates. Request it before `PostConfigure`.
+
+### Units and Lifecycle
+
+| Method of `UnitContext` | Method of the units | When to send it |
+| --- | --- | --- |
+| `SendPrepareAsync()` | `IUnitPreparable.PrepareAsync` | First, once |
+| `SendLoadAsync()` | `IUnitPersistable.LoadAsync` | After preparing, once |
+| `SendStartAsync()` | `IUnitExecutable.StartAsync` | Before the main processing |
+| `SendStopAsync()` | `IUnitExecutable.StopAsync` | After the main processing. The units can be started again. |
+| `SendSaveAsync()` | `IUnitPersistable.SaveAsync` | After stopping, because running units can still change their data. It can also be sent periodically. |
+| `SendTerminateAsync()` | `IUnitExecutable.TerminateAsync` | Last, once |
+
+- Arc.Unit does not send anything by itself and does not check the order. Send the notifications you need, in the order of this table.
+- Only existing units are notified. Register a unit with `AddSingletonUnit<TUnit>()`, and call `CreateInstances()` once before the first notification.
+- Units are called in the order in which they were created, without waiting for each other. This is the order of registration, but a unit that is injected into another one is created first. The returned task completes when all units have completed.
+- Make the methods `async`. If a method throws before it returns a task, the units after it are not called, and the units before it are not awaited.
+- To inject a unit through an interface, add `context.Services.AddSingleton<IMyUnit>(x => x.GetRequiredService<MyUnit>())`.
+
+`StartAsync` must return soon, so run long processing in a background task:
+
+```csharp
+public class PollingUnit(UnitContext context, ILogger<PollingUnit> logger)
+    : UnitBase(context), IUnitExecutable
 {
-    context.SetOptions(context.GetOrCreateOptions<FileLogOutputOptions>() with
+    private TaskCore? worker;
+
+    async Task IUnitExecutable.StartAsync(UnitContext unitContext, CancellationToken cancellationToken)
     {
-        FilePath = Path.Combine(context.DataDirectory, "Logs/Log.txt"),
-        MaxLogCapacityInMegabytes = 2,
+        this.worker = new TaskCore(unitContext.ExecutionRoot, async core =>
+        {// Catch and log exceptions here, because they are not reported.
+            while (await core.TryDelay(TimeSpan.FromSeconds(1)))
+            {// Repeats until StopAsync() or ExecutionRoot.RequestTermination() is called.
+                logger.GetWriter()?.Write("Polling");
+            }
+        });
+    }
+
+    async Task IUnitExecutable.StopAsync(UnitContext unitContext, CancellationToken cancellationToken)
+    {
+        if (this.worker is { } worker)
+        {
+            worker.RequestTermination();
+            await worker.WaitForTerminationAsync();
+        }
+    }
+
+    async Task IUnitExecutable.TerminateAsync(UnitContext unitContext, CancellationToken cancellationToken)
+    {
+    }
+}
+```
+
+### Options
+
+An options type is a class with a parameterless constructor. A record is convenient because of `with`:
+
+```csharp
+public record MyOptions
+{
+    public int Interval { get; init; } = 10;
+}
+
+public class MyService(MyOptions options) : IMyService
+{
+    public int Interval => options.Interval;
+}
+
+builder
+    .Configure(context => context.AddSingleton<MyOptions>()) // Makes the options injectable.
+    .PostConfigure(context =>
+    {
+        context.SetOptions(context.GetOrCreateOptions<MyOptions>() with { Interval = 5 });
     });
-});
 ```
 
-`IUnitPreConfigurationContext.GetCustomContext<TContext>()` provides a shared context (`IUnitCustomContext`) which can carry information between builders. `IUnitCustomContext.Configure()` is called once per context after the configuration delegates of all the builders, in the order in which the contexts were first requested. It can request other custom contexts; those which have not been requested before are configured afterwards.
+- There is one shared object for each options type. `SetOptions` copies all fields into it, so services that already have the object see the new values.
+- `GetOrCreateOptions` in `PreConfigure` or `Configure` also makes the options injectable. It is safe to use it together with `AddSingleton<MyOptions>()`: both refer to the same object. Do not register an object of your own, because it is ignored in this case. Use `SetOptions` instead.
+- Options that are not registered and are first used in `PostConfigure` are only available from `UnitContext.GetOptions<TOptions>()`.
 
+`UnitOptions` contains the name and the directories of the unit. Set them through the `context` of the builder:
 
+| Property | Default | Command-line option |
+| --- | --- | --- |
+| `UnitName` | Name of the entry assembly | |
+| `ProgramDirectory` | Current directory | `-ProgramDirectory` |
+| `DataDirectory` | Empty string | `-DataDirectory` |
 
-## Logging
-
-Inject `ILogger<TLogSource>` (the source type is used as the category of the log), obtain a `LogWriter` for the level, and write the message. `GetWriter()` returns `null` when no output is assigned, so the message is not even created:
-
-```csharp
-this.logger.GetWriter()?.Write("Information");
-this.logger.GetWriter(LogLevel.Error)?.Write($"Error: {code}");
-```
-
-Log levels are `Debug`, `Information` (default), `Warning`, `Error` and `Fatal`.
-Use `ILogger<DefaultLogSource>` (or `ILogger`) to omit the source name from the formatted text.
-
-### Resolvers
-
-A resolver determines the output and filter for each exact source/level pair. Resolvers share the context in registration order; later assignments win. Results, including disabled levels, are cached. Resolvers must be thread-safe because concurrent cache misses can invoke them more than once.
-
-```csharp
-context.ClearLogOutputResolvers(); // Clears the default resolver (all logs -> ConsoleLogOutput).
-context.AddLogOutputResolver(x =>
-{// Log source/level -> Resolver() -> Output/filter
-    if (x.LogLevel <= LogLevel.Debug)
-    {
-        x.SetOutput<ConsoleLogOutput>();
-        return;
-    }
-
-    x.SetOutput<ConsoleAndFileLogOutput>();
-    if (x.LogSourceType == typeof(MyCommand))
-    {
-        x.SetFilter<MyLogFilter>(); // The filter type must be registered in the DI container.
-    }
-});
-```
-
-### Outputs
-
-| Output | Description |
-| --- | --- |
-| `ConsoleLogOutput` | Writes to the console via `IConsoleService`. Set `ConsoleLogOutputOptions.EnableBuffering` to write logs from a background worker. |
-| `FileLogOutput<TOptions>` | Writes to a file (one file per day) from a background worker. The oldest files are deleted when the total size exceeds `FileLogOutputOptions.MaxLogCapacityInMegabytes`. |
-| `ConsoleAndFileLogOutput` | Writes to both `ConsoleLogOutput` and `FileLogOutput<FileLogOutputOptions>`. |
-| `MemoryLogOutput` | Keeps the formatted logs in memory (`MemoryLogOutput.ToUtf8Array()`). |
-| `EmptyLogOutput` | Discards all logs. |
-
-To add another file log output, derive a new options type from `FileLogOutputOptions`, register it (`context.TryAddSingleton<MyFileLogOutputOptions>()`), and use `FileLogOutput<MyFileLogOutputOptions>` as the output type. The open generic registration creates the log output automatically.
-
-### Filters
-
-A filter is applied before the log is written, and it can change the destination or discard the log.
-
-The replacement writer supplies the output and level; the original source, event ID and log service are preserved. Its filter is not invoked again. Returning `null` or a default writer discards the event. Register outputs and filters as singletons: brokers are shared across scopes.
-
-```csharp
-public LogWriter? Filter(LogFilterContext context)
-{
-    if (context.LogLevel == LogLevel.Error)
-    {
-        return context.LogService.GetWriter<ConsoleAndFileLogOutput>(LogLevel.Fatal); // Error -> Fatal
-    }
-
-    return context.OriginalWriter; // null to discard the log.
-}
-```
-
-### Flush
-
-Buffered outputs are written by background workers. Before exiting, flush them and terminate the workers:
-
-```csharp
-var logUnit = product.Context.ServiceProvider.GetRequiredService<LogUnit>();
-await logUnit.FlushAsync();             // Flushes all the buffered outputs.
-await logUnit.FlushConsoleAsync();      // Flushes the console output only.
-await logUnit.FlushAndTerminateAsync(); // Flushes all the buffered outputs and terminates the workers.
-```
-
-`LogUnit.SetTimestampOffset()` adjusts the timestamp of the log events, and `SimpleLogFormatterOptions` customizes the format ("Timestamp [Level Source(EventId)] Message").
-
-`FlushAsync()` processes one batch per output (up to 1,000 console events or 10,000 file events). `FlushAndTerminateAsync()` closes worker queues, drains accepted events and rejects later writes to them (an unbuffered console output keeps writing). Stop producers before calling it. A flush failure in one output does not prevent other registered outputs from being flushed. Likewise, a log which cannot be formatted or written to the console does not affect the other logs: the flush continues, the workers terminate, and the returned task reports the first exception of each output. File write errors are not reported (see below). A buffered output created after `FlushAndTerminateAsync()` terminates its worker immediately and discards logs.
-
-### Capacity and file retention
-
-- Console and file `MaxQueueLength` limits are enforced atomically. Full queues discard new events; zero or negative values mean unlimited. Workers write events periodically (every 40 ms for the console, every second for files). They start earlier when the queue becomes half full or holds more than 1,000 events, and write a backlog without pausing between batches.
-- File names use the UTC date, independently of timestamp formatting and the current culture. Relative paths are resolved when the log output is created. Give each file log output a distinct path.
-- File cleanup only targets the configured prefix, a valid `yyyyMMdd` date and the configured extension. `MaxLogCapacityInMegabytes` uses decimal megabytes and whole-file eviction. Cleanup runs before the first write (so it also works for short-lived processes), and then every 10 minutes or 10,000 events. The events to be written count toward the limit but are never evicted. Zero or negative values delete all the existing files at cleanup. Files at exactly the limit are kept.
-- `ClearLogsAtStartup` runs before the worker accepts events. `DeleteAllLogs()` is serialized with file writes but leaves queued events intact. File I/O is best-effort: if the file cannot be written (e.g. another program is using it), the logs are kept in memory and written by a later flush. Pending logs are discarded when they exceed 4 MB, or when a terminating flush fails after retrying for about 250 ms. Flush counts describe dequeued events rather than durable writes.
-- `MemoryLogOutputOptions.MaxRetainedBytes` limits retained UTF-8 bytes, not total managed memory. An oversized event evicts prior events and is discarded. `Clear()` retains reusable storage; `ToUtf8Array()` returns an independent snapshot. UTF-8 output has no ANSI colors.
-
-`ILogService` and typed loggers are scoped. Reuse `GetLogger(Type)` results when the source is known only at runtime; each call creates a wrapper. Prefer `ILogger<T>` injection for known source types.
-
-
-
-## Command-line arguments
-
-The arguments passed to `Build()` are parsed into options (prefixed with `-`) and values, and they are available via `IUnitPreConfigurationContext.Arguments`.
+The command-line options are applied before `PreConfigure`, so a simple assignment overrides them. To set a default value:
 
 ```csharp
 builder.PreConfigure(context =>
 {
-    if (context.Arguments.TryGetOptionValue("Mode", out var mode))
-    {
-        // -mode Test
+    if (string.IsNullOrEmpty(context.DataDirectory))
+    {// -DataDirectory is not specified.
+        context.DataDirectory = "Data";
     }
 });
 ```
 
-- `Build(string[] args)` consumes each element directly and preserves empty values, whitespace and literal quotes. The input array is snapshotted.
-- `Build(string? args)` parses a string. `"A B"`, `'A B'`, `{A B}` and `"""A B"""` keep enclosed text together; single, double and triple quotes are removed, while braces remain part of the value. The last three of consecutive quotes close a triple-quoted text (`"""A "B""""` is `A "B"`).
-- Option names are compared case-insensitively without their dashes. Duplicates are retained and lookup returns the first. An option without a value is stored as an empty string; a token starting with `-` starts another option.
-- `|` separates tokens in string input and is retained as a value; it does not stop parsing. Array input keeps embedded pipes literal. `RawArguments` is the original string or a space-joined display of array arguments, not a reversible command-line encoding.
+A relative directory on the command line is combined with the current directory. Apart from this, Arc.Unit only stores the values: it does not change the current directory, and does not put log files in `DataDirectory`.
 
-Two options are handled by the builder itself:
+### Logging
 
-| Option | Description |
+Inject `ILogger<TLogSource>`, get a writer for a level, and write a message:
+
+```csharp
+public class Worker(ILogger<Worker> logger)
+{
+    public void Process(int count)
+    {
+        logger.GetWriter()?.Write("Started"); // Information
+        logger.GetWriter(LogLevel.Warning)?.Write($"Count: {count}", 26); // With an event ID
+    }
+}
+```
+
+```console
+12:34:56.789 [INF Worker] Started
+12:34:56.790 [WRN Worker(001A)] Count: 3
+```
+
+- The levels are `Debug`, `Information` (default), `Warning`, `Error`, and `Fatal`.
+- `GetWriter` returns null if such logs are not written. `?.` then skips the call, and the message is not even created.
+- **This is not `Microsoft.Extensions.Logging`.** There is no `LogInformation`, no message template, and no exception parameter. Use interpolated strings, and write `exception.ToString()`.
+- `ILogger` without a type argument writes logs without a source name. If the source is known only at run time, use `ILogService.GetLogger(Type)`.
+
+By default, all logs, including `Debug`, are written to the console. To change this, add a resolver, which selects the output for each log source and level:
+
+```csharp
+builder
+    .Configure(context =>
+    {
+        context.ClearLogOutputResolvers(); // Removes the default resolver.
+        context.AddLogOutputResolver(x =>
+        {
+            if (x.LogLevel >= LogLevel.Information)
+            {
+                x.SetOutput<ConsoleAndFileLogOutput>();
+            }
+            else if (x.LogSourceType == typeof(Worker))
+            {// Debug logs of Worker. The other debug logs have no output, and are not written.
+                x.SetOutput<ConsoleLogOutput>();
+            }
+        });
+    })
+    .PostConfigure(context =>
+    {
+        context.SetOptions(context.GetOrCreateOptions<FileLogOutputOptions>() with
+        {
+            FilePath = Path.Combine(context.DataDirectory, "Logs/Log.txt"), // Logs/Log20260101.txt
+        });
+    });
+```
+
+- The result is stored for each source and level. Do not use conditions that change at run time; use a [filter](#filters-and-custom-outputs) for them.
+- Resolvers run in the order in which they were added, and later ones can change the result of earlier ones.
+- Each source and level has one output. `ConsoleAndFileLogOutput` combines two.
+
+### Log Outputs
+
+| Output | Destination |
 | --- | --- |
-| `-ProgramDirectory` | The directory where the program is located (the default is the current directory). |
-| `-DataDirectory` | The directory used for data storage (the default is empty). |
+| `ConsoleLogOutput` | The console. Logs are written immediately. |
+| `FileLogOutput<FileLogOutputOptions>` | One file per day. A background worker writes the logs every second. |
+| `ConsoleAndFileLogOutput` | Both of the above. |
+| `MemoryLogOutput` | Memory, for example in tests. `GetRequiredService<MemoryLogOutput>().ToUtf8Array()` returns the UTF-8 text. |
+| `EmptyLogOutput` | None. The logs are discarded. |
 
-A relative path is combined with the current directory. The result is exposed as `UnitOptions` (`UnitName`, `ProgramDirectory`, `DataDirectory`).
+Set the options in `PostConfigure`:
 
+| Options | Default | Meaning |
+| --- | --- | --- |
+| **`FileLogOutputOptions`** | | |
+| `FilePath` | `Log.txt` | The UTC date is inserted before the extension. The directory is created. A relative path is combined with the current directory. |
+| `MaxLogCapacityInMegabytes` | `10` | When the total size exceeds this limit, the oldest files are deleted, including the file of today if necessary. `0` does not mean unlimited: it deletes all files. |
+| `ClearLogsAtStartup` | `false` | Deletes the existing log files when the output is created. |
+| `MaxQueueLength` | `1_000` | Number of logs waiting to be written. **New logs are discarded while the queue is full**, for example if a loop writes thousands of logs. `0` means unlimited. |
+| **`ConsoleLogOutputOptions`** | | |
+| `EnableBuffering` | `false` | `true` lets a background worker write the logs every 40 ms. This is faster, but does not keep the order with other console output. |
+| `MaxQueueLength` | `1_000` | The same as above. Used only with `EnableBuffering`. |
+| **`MemoryLogOutputOptions`** | | |
+| `MaxRetainedBytes` | `100_000_000` | The oldest logs are removed when the size exceeds this limit. `0` means unlimited. |
 
+All of them have `FormatterOptions` for the format `Timestamp [Level Source(EventId)] Message`: `TimestampFormat` (null omits it), `UseLocalTimestamp`, `EventIdFormat` (default `X4`, null omits it), `EnableColor`, `SourceColor`, and `MessageColor`.
 
-## Commands
+```csharp
+builder.PostConfigure(context =>
+{
+    var options = context.GetOrCreateOptions<ConsoleLogOutputOptions>();
+    context.SetOptions(options with
+    {
+        FormatterOptions = options.FormatterOptions with { EnableColor = false, TimestampFormat = "HH:mm:ss" },
+    });
+});
+```
 
-Command types can be registered during the configuration phase. When using [SimpleCommandLine](https://github.com/archi-Doc/SimpleCommandLine), use its generic registration extensions and create the parser from the built unit:
+- **A second log file**: derive a record from `FileLogOutputOptions`, register it with `AddSingleton<MyFileOptions>()`, set its own `FilePath` in `PostConfigure`, and select `FileLogOutput<MyFileOptions>` in a resolver.
+- **File errors are not reported.** If another program has locked the file, the logs are kept and written later. They are discarded if they exceed 4 MB, or if the file is still locked at the end.
+- **`LogUnit`** controls the buffered logs. `FlushAsync()` writes them now, `FlushConsoleAsync()` does this only for the console, and `FlushAndTerminateAsync()` also stops the background workers. `LogUnit.SetTimestampOffset(offset)` adjusts the time of all logs in the process.
+
+### Filters and Custom Outputs
+
+A filter is called for each log. It can discard the log, or change its output and level. An output writes the log:
+
+```csharp
+public class MyLogFilter : ILogFilter
+{
+    public LogWriter? Filter(LogFilterContext context)
+    {
+        if (context.EventId == 1)
+        {
+            return null; // Discards the log.
+        }
+        else if (context.LogLevel == LogLevel.Error)
+        {
+            return context.LogService.GetWriter<Worker>(LogLevel.Fatal); // Uses the output and level of this writer.
+        }
+
+        return context.OriginalWriter; // Writes the log normally.
+    }
+}
+
+public class TraceLogOutput : ILogOutput
+{
+    private readonly SimpleLogFormatter formatter = new(new SimpleLogFormatterOptions(false));
+
+    public void Output(LogEvent logEvent)
+        => System.Diagnostics.Trace.WriteLine(this.formatter.Format(logEvent));
+}
+
+builder.Configure(context =>
+{
+    context.AddSingleton<MyLogFilter>();
+    context.AddSingleton<TraceLogOutput>();
+    context.AddLogOutputResolver(x => x.SetOutputAndFilter<TraceLogOutput, MyLogFilter>());
+});
+```
+
+- Register filters and outputs as singletons. They can be called from several threads at the same time.
+- Their exceptions reach the code that writes the log, so handle errors inside an output.
+- To buffer logs, derive from `BufferedLogOutput`, and override `Output` and `FlushAsync`.
+
+### Command-Line Arguments
+
+`Build(args)` parses the arguments into options (`-name value`) and values. Read them in `PreConfigure`:
+
+```csharp
+builder.PreConfigure(context =>
+{// -mode Test file.txt --verbose
+    if (context.Arguments.TryGetOptionValue("mode", out var mode))
+    {
+        context.UnitName = $"MyApp ({mode})"; // "Test"
+    }
+
+    var verbose = context.Arguments.ContainsOption("verbose"); // true
+    var files = context.Arguments.GetValues(); // "file.txt"
+});
+```
+
+- Option names ignore case and leading dashes. If an option is repeated, the first one is used.
+- The argument after an option name is its value, unless it starts with `-`. In `--verbose file.txt`, `file.txt` is the value of `verbose`.
+- `-name=value` is not supported, and `-5` is read as an option name.
+
+This parser is intended for a few settings that are needed during the build. For commands, help, and validation, use SimpleCommandLine.
+
+### Commands
+
+[SimpleCommandLine](https://github.com/archi-Doc/SimpleCommandLine) (a separate package) parses the arguments and runs commands, which are created by the DI container:
 
 ```csharp
 using SimpleCommandLine;
 
-context.AddCommand<ExampleCommand, ExampleCommandOptions>();
-context.AddSubcommand<ExampleSubcommand>();
+var product = new UnitBuilder()
+    .Configure(context => context.AddCommand<GreetCommand, GreetOptions>())
+    .Build(args);
 
-var parser = product.Context.CreateSimpleParser(parserOptions);
-await parser.ParseAndExecute(args);
-```
+// This is the main processing (step 3 of Quick Start). The token lets Ctrl+C cancel the command.
+await product.Context.CreateSimpleParser()
+    .ParseAndExecute(args, product.Context.ExecutionRoot.CancellationToken); // greet -name Ada
 
-These methods register the command in the DI container and preserve its command and options metadata for trimming and Native AOT. The default lifetime is `Scoped`. Register every nested options type with `context.AddOptionType<TOptions>()`.
-
-Pass a scope's `ServiceProvider` in `SimpleParserOptions` when commands need scoped lifetime and disposal. QuickStart shows this pattern. Parser instances contain mutable parse state and should not be shared across concurrent executions.
-
-The non-generic `Arc.Unit` methods (`context.AddCommand(typeof(ExampleCommand))` and `AddSubcommand`) remain available for other parsers. `IUnitCommandContext.GetCommandGroup(Type)` gets the group identified by a type (e.g. the subcommands of a command), and `UnitContext.GetCommandTypes(Type)` returns the commands which belong to the group.
-
-
-
-## Console service
-
-`IConsoleService` abstracts the console input/output, so that the output can be colored, suppressed or captured.
-
-```csharp
-consoleService.WriteLine("Text", ConsoleColor.Red);
-var result = await consoleService.ReadLineAsync(cancellationToken);
-if (result.IsSuccess)
+public class GreetOptions
 {
-    // result.Text
+    [SimpleOption("name", IsRequired = true)]
+    public string Name { get; set; } = string.Empty;
+}
+
+[SimpleCommand("greet")]
+public class GreetCommand(ILogger<GreetCommand> logger) : ISimpleCommand<GreetOptions>
+{
+    public async Task Execute(GreetOptions options, string[] args, CancellationToken cancellationToken)
+        => logger.GetWriter()?.Write($"Hello, {options.Name}!");
 }
 ```
 
-`ConsoleService` is registered by default, and `EmptyConsoleService` discards all the output. `ConsoleHelper` provides the escape sequences (colors, cursor and erase operations).
+- The first argument selects the command. If it matches none, the default command runs, which is normally the first registered one. Therefore, put options for the build, such as `-DataDirectory`, after the command name. The command receives them in `args`.
+- Register nested options types with `context.AddOptionsType<TOptions>()`.
+- Commands are scoped services, but the parser uses the root provider. To use a scope, create it with `CreateAsyncScope()`, and pass `SimpleParserOptions.Standard with { ServiceProvider = scope.ServiceProvider }` to `CreateSimpleParser`.
+- The methods of Arc.Unit itself, such as `context.AddCommand(typeof(MyCommand))`, only register and store the types. They are intended for other parsers, which can read `UnitContext.CommandTypes`. SimpleCommandLine requires its own generic methods.
 
-`ReadLineAsync()` reports an empty line as success, EOF or I/O failure as `Terminated`, and cancellation as `Canceled`. It does not block the calling thread. The console cannot abort a read in progress, so a canceled call returns immediately and the next call takes over the read; the line is not lost, and each line is received by one caller. `EmptyConsoleService` returns successful empty input unless the token is already canceled. `ReadKey()` and `KeyAvailable` suppress console errors.
+### Console Service
 
-Color settings control emitted escape sequences, not terminal support. On Windows, `ConsoleService` and `ConsoleLogOutput` enable the virtual terminal processing of the console when they are created.
+Use `IConsoleService` instead of `Console`, so that the console can be replaced:
 
-`PathHelper` provides path composition, best-effort directory/file operations and a cached container check. Both byte-array and `ReadOnlyMemory<byte>` append overloads avoid copying. Try methods suppress I/O errors; append argument validation and cancellation before opening the file still throw. A failed append restores the original file length where possible.
-
-
-
-## Native AOT
-
-Arc.Unit is trim-compatible and Native AOT-compatible (`IsAotCompatible`), so an application can be published with:
-
-```
-dotnet publish -r win-x64 -p:PublishAot=true
-```
-
-The public API is annotated with `DynamicallyAccessedMembers`, so the trimmer preserves what the DI container needs. Two points to keep in mind:
-
-- **Open generic services must be closed with reference types.** `Microsoft.Extensions.DependencyInjection` cannot create a generic service with a value type argument on Native AOT, so a log source (`ILogger<TLogSource>`) and any open generic registration of your own must be closed with a class or an interface, not with a struct.
-- **Register commands and their options statically.** With SimpleCommandLine, use `AddCommand<TCommand, TOptions>()`/`AddSubcommand<TCommand, TOptions>()`, register nested options with `AddOptionType<TOptions>()`, and create the parser with `UnitContext.CreateSimpleParser()`. The runtime type-discovery overloads are not trim-safe.
-
-
-
-## Samples
-
-- [QuickStart](/QuickStart): a console application with commands, a log filter and a file log output.
-- [Playground](/Playground): a sandbox which exercises the builder, the log outputs and the termination process.
-
-Historical sources in `Playground/Obsolete` remain in the repository but are excluded from compilation.
-
-## Performance and concurrency
-
-The logging path caches brokers and delegates. Loggers hold the resolved brokers of their source, so `GetWriter()` is an array access without a dictionary lookup. Workers wait on their own threads and do not allocate while idle. Worker queues reuse storage, and pass up to 128 events per lock to the worker; memory logging reuses circular UTF-8 storage instead of allocating a byte array for every event. File batches use reusable buffers without a final array copy, and daily paths are cached. Flush target snapshots change only when an output is registered. Reflection metadata for options is cached per generic type.
-
-Warm allocation tests cover typed and runtime loggers (including disabled levels), console and fixed-size memory log writes, queue enqueue/dequeue, idle flushes and empty console reads. Growing buffers, creating message strings, snapshot APIs, first-use initialization and asynchronous file I/O may still allocate. Avoid interpolating messages before checking `GetWriter()`; the null-conditional form in the logging examples skips message creation for disabled levels.
-
-## Build and tests
-
-```sh
-dotnet build -c Release
-dotnet test --project Arc.Unit.Tests/Arc.Unit.Tests.csproj -c Release --coverage --coverage-output-format cobertura --results-directory artifacts/coverage
-dotnet publish QuickStart/QuickStart.csproj -c Release -r win-x64 -p:PublishAot=true -p:TreatWarningsAsErrors=true
+```csharp
+public class Prompt(IConsoleService console)
+{
+    public async Task<string?> AskAsync(CancellationToken cancellationToken)
+    {
+        console.WriteLine("Enter a text.", ConsoleColor.Green);
+        var result = await console.ReadLineAsync(cancellationToken);
+        return result.IsSuccess ? result.Text : null;
+    }
+}
 ```
 
-Tests use xUnit v3 and Microsoft Testing Platform. They cover argument parsing, options copying, builder composition, DI lifetimes, lifecycle notifications, log routing, bounded queues, background workers, backlogs, flush failures, locked log files, file retention, console input, console errors and warm allocation budgets. Coverage reports are written to `artifacts/coverage`; they include generated CrossChannel code. Interactive terminal behavior and OS-specific failures still need platform testing. CI runs tests with coverage and a Linux NativeAOT command smoke test.
+The interface has these members:
 
+```csharp
+void Write(string? message = null, ConsoleColor color = ConsoleHelper.DefaultColor);
+void Write(ReadOnlySpan<char> message, ConsoleColor color = ConsoleHelper.DefaultColor);
+void WriteLine(string? message = null, ConsoleColor color = ConsoleHelper.DefaultColor);
+void WriteLine(ReadOnlySpan<char> message, ConsoleColor color = ConsoleHelper.DefaultColor);
+Task<InputResult> ReadLineAsync(CancellationToken cancellationToken = default);
+ConsoleKeyInfo ReadKey(bool intercept);
+bool KeyAvailable { get; }
+bool EnableColor { get; set; }
+```
 
+- `ReadLineAsync` does not throw. Its result is `Success` (the text can be empty), `Canceled` (by the token), or `Terminated` (the input has ended or failed). In a loop, stop at any result other than `Success`.
+- To replace the console, call `context.AddSingleton<IConsoleService, MyConsoleService>()`. The console logs use it too. `EmptyConsoleService` discards all output, and returns empty lines.
+- Colors are written as escape sequences, even if the output is redirected to a file. Set `EnableColor` to `false` to disable them. The colors of logs have [their own setting](#log-outputs).
 
-## License
+### Generic Host
 
-Arc.Unit is licensed under the [MIT License](/LICENSE).
+`UnitServiceProviderFactory` uses a builder as the DI container of the .NET Generic Host (package `Microsoft.Extensions.Hosting`):
+
+```csharp
+using Microsoft.Extensions.Hosting;
+
+var builder = new UnitBuilder().Configure(context => context.AddSingletonUnit<MyUnit>());
+using var host = Host.CreateDefaultBuilder(args)
+    .UseServiceProviderFactory(new UnitServiceProviderFactory(builder))
+    .Build();
+
+var context = host.Services.GetRequiredService<UnitContext>();
+context.CreateInstances();
+await context.SendPrepareAsync();
+await context.SendStartAsync();
+
+await host.StartAsync();
+await host.WaitForShutdownAsync(); // Not RunAsync(), which disposes the services before it returns.
+
+await context.SendStopAsync();
+await context.SendTerminateAsync();
+context.ExecutionRoot.RequestTermination();
+await host.Services.GetRequiredService<LogUnit>().FlushAndTerminateAsync();
+await context.ExecutionRoot.WaitForTerminationAsync(TerminationOptions.IncludeIndependent);
+```
+
+- The host builds the unit without arguments. It does not send the lifecycle notifications or flush the logs, so the application does this.
+- The services of the host are added last, so they override those of the unit.
+- The Web and Worker SDKs import `Microsoft.Extensions.Logging` in all files, which makes `ILogger` ambiguous. To avoid this, add `<Using Remove="Microsoft.Extensions.Logging" />` to an `ItemGroup` in the project file.
+
+### Trimming and NativeAOT
+
+Applications can be trimmed and published with NativeAOT:
+
+```shell
+dotnet publish -c Release -r win-x64 -p:PublishAot=true
+```
+
+- Use a class or an interface, not a struct, as the type argument of `ILogger<TLogSource>` and of your own open generic services. With NativeAOT, the DI container cannot create them for structs.
+- Register commands with the generic methods of SimpleCommandLine.
+
+### Helpers
+
+- `PathHelper` combines paths (`GetRootedFile`, `GetRootedDirectory`), and has file methods that return a failure instead of throwing (`TryAppendAllBytesAsync`, `TryCreateDirectory`, `TryDeleteFile`, `TryDeleteDirectory`). `IsRunningInContainer` detects a container.
+- `ConsoleHelper` provides escape sequences for colors and the cursor.
+
+## Notes
+
+### Common Mistakes
+
+| Mistake | Result | Correct usage |
+| --- | --- | --- |
+| Registering a unit with `AddSingleton<MyUnit>()` | `CreateInstances()` does not create it, so it misses notifications. | `AddSingletonUnit<MyUnit>()` |
+| Not calling `CreateInstances()` | Units that have not been created are not notified. There is no error. | Call it once after `Build`. |
+| `AddSingletonUnit<MyUnit>()` and `AddSingleton<IMyUnit, MyUnit>()` | Two objects are created, and both are notified. | `context.Services.AddSingleton<IMyUnit>(x => x.GetRequiredService<MyUnit>())` |
+| Exiting without `FlushAndTerminateAsync()` | The last logs of a file are lost. | See [Shutdown](#shutdown). |
+| Writing thousands of logs in a short time | Logs over `MaxQueueLength` are discarded. There is no error. | Set `MaxQueueLength` to `0`. See [Log Outputs](#log-outputs). |
+| `Build()` without `args` | `Arguments` is empty. | `Build(args)` |
+| `Build(string.Join(' ', args))` | Values that contain spaces are split. | `Build(args)` |
+| `SetOutput<MyOutput>()` without registration | The logs are discarded. There is no error. | `context.AddSingleton<MyOutput>()` |
+| `SetFilter<MyFilter>()` or `SetOutput<FileLogOutput<MyFileOptions>>()` without registering `MyFilter` or `MyFileOptions` | `GetWriter` throws an exception. | Register the type with `context.AddSingleton`. |
+| Importing both `Arc.Unit` and `Microsoft.Extensions.Logging` | `ILogger` and `LogLevel` are ambiguous. | Import one of them. See [Generic Host](#generic-host). |
+| Enabling `ValidateScopes` with `SetServiceProviderFactory` | Singletons that use `ILogger<T>` cannot be created, because loggers are scoped. | Leave it disabled. |
+
+### Shutdown
+
+Shut down in this order, as in [Quick Start](#quick-start):
+
+1. `SendStopAsync()`, `SendSaveAsync()` if units save data, and `SendTerminateAsync()`. The units can still write logs.
+2. `ExecutionRoot.RequestTermination()`. It cancels `ExecutionRoot.CancellationToken` and the tasks of the unit, but not the log workers.
+3. `LogUnit.FlushAndTerminateAsync()`. Logs that are written to a file after this are discarded.
+4. `ExecutionRoot.WaitForTerminationAsync(TerminationOptions.IncludeIndependent)`. It waits for all tasks. If step 3 is missing, it can wait forever. To limit the time, pass a `TimeSpan` before the options.
+5. Dispose the service provider, which disposes the services. The product does not do this.
+
+Quick Start handles only Ctrl+C. Other events, such as `SIGTERM` (for example `docker stop`) and closing the console window, end the process immediately, and the last logs are lost. To handle them as well, add this code after the Ctrl+C handler:
+
+```csharp
+using System.Runtime.InteropServices;
+using Arc;
+
+using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, x =>
+{
+    x.Cancel = true; // Do not end the process immediately.
+    root.RequestTermination();
+});
+
+var completed = new ManualResetEventSlim(); // Call completed.Set() after step 5.
+AppCloseHandler.Register(() =>
+{// The console window is closed (Windows). The process ends when this delegate returns.
+    root.RequestTermination();
+    completed.Wait(TimeSpan.FromSeconds(5));
+});
+```
+
+`AppCloseHandler` uses only the first registered delegate, and also calls it when the process exits normally.
+
+### Exceptions
+
+- `Build` passes on exceptions from the delegates and constructors. The build can then be retried, and all delegates run again. After a successful build, another `Build` throws `InvalidOperationException`.
+- `Send...Async` methods fail if a unit fails. If the methods of the units are `async`, the other units are still completed, and `await` throws the first exception.
+- An exception in a `TaskCore` ends this background task, but is not reported, and the application continues. It is only stored in the `Task` property.
+- `Write` passes on exceptions from filters and custom outputs. The built-in outputs do not throw if the console or the file is not available.
+
+### State and Concurrency
+
+- Configure and build from one thread.
+- After the build, `UnitContext`, loggers, and log outputs can be used from any thread. Resolvers, filters, and custom outputs must be thread-safe.
+- `SetOptions` is not atomic. Change options during the build, before other threads read them. In particular, do not change the options of a log output after it has been created.
+- `UnitContext.IsTerminationRequested` is a flag for the application. Arc.Unit does not use it.
+
+## Other Information
+
+- **API documentation**: all public members have documentation comments. The package contains them in `lib/net11.0/Arc.Unit.xml`, together with those of a few internal types.
+- **Status**: work in progress. Public names can still change.
+- **Upgrading from 0.47.0 or earlier**: public names changed. See [Arc.Unit Renaming](https://github.com/archi-Doc/Arc.Unit/blob/main/doc/Arc.Unit%20Renaming.md).
+- **Samples**: [QuickStart](https://github.com/archi-Doc/Arc.Unit/tree/main/QuickStart) is a console application with commands, a log filter, and a log file. [Playground](https://github.com/archi-Doc/Arc.Unit/tree/main/Playground) tries various features.
+- **Dependencies**: `Arc.Collections`, `Arc.CrossChannel`, `Arc.Threading`, `Microsoft.Extensions.DependencyInjection`, and `Utf8StringInterpolation`. To define your own radio services for `UnitContext.Radio`, add a direct reference to `Arc.CrossChannel`, because it contains a source generator.
+- **Development**: build with `dotnet build Arc.Unit.slnx`, and test with `dotnet test --project Arc.Unit.Tests/Arc.Unit.Tests.csproj`.
+- **License**: MIT. See [LICENSE](https://github.com/archi-Doc/Arc.Unit/blob/main/LICENSE).

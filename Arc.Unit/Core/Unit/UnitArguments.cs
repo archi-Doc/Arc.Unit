@@ -6,8 +6,31 @@ using System.Runtime.InteropServices;
 namespace Arc.Unit;
 
 /// <summary>
-/// Parses and stores command-line arguments, supporting both options (prefixed with '-') and values.
+/// The command-line arguments, parsed into options (<c>-name value</c>) and values. Get them from <see cref="IUnitPreConfigurationContext.Arguments"/>.
 /// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item><description>An argument which starts with <c>-</c> is an option name. The dashes are removed, so <c>-mode</c> and <c>--mode</c> are the same. Names are not case-sensitive.</description></item>
+/// <item><description>The argument after an option name is the value of the option, unless it is another option name. All the other arguments are values.</description></item>
+/// <item><description>The parser does not know which options take a value: in <c>-verbose file.txt</c>, <c>file.txt</c> becomes the value of <c>verbose</c>.</description></item>
+/// <item><description><c>-name=value</c> is not supported, and <c>-5</c> is read as an option name.</description></item>
+/// <item><description>If an option is repeated, the first one is used.</description></item>
+/// </list>
+/// These rules are intended for a few settings which are needed during the build. For the commands of an application, use a command-line parser such as SimpleCommandLine.
+/// </remarks>
+/// <example>
+/// <code>
+/// <![CDATA[
+/// builder.PreConfigure(context =>
+/// {
+///     if (context.Arguments.TryGetOptionValue("mode", out var mode))
+///     {// -mode Test
+///         context.UnitName = $"MyUnit ({mode})";
+///     }
+/// });
+/// ]]>
+/// </code>
+/// </example>
 public class UnitArguments
 {
     private const char Separator = '|';
@@ -65,16 +88,16 @@ public class UnitArguments
     }
 
     /// <summary>
-    /// Gets the original string, or a space-joined display of pre-split arguments (not a reversible encoding).
+    /// Gets the argument string passed to <see cref="UnitBuilder.Build(string?)"/>, or the elements passed to <see cref="UnitBuilder.Build(string[])"/> joined with spaces (for display only).
     /// </summary>
     public string RawArguments => this.rawArguments ??= this.argumentArray is null ? string.Empty : string.Join(' ', this.argumentArray);
 
     /// <summary>
-    /// Attempts to get the value associated with the specified option name.
+    /// Gets the value of the specified option.
     /// </summary>
-    /// <param name="optionName">The name of the option to search for.</param>
-    /// <param name="optionValue">When this method returns, contains the value associated with the option, if found; otherwise, <c>null</c>.</param>
-    /// <returns><c>true</c> if the option was found; otherwise, <c>false</c>.</returns>
+    /// <param name="optionName">The option name without dashes (not case-sensitive).</param>
+    /// <param name="optionValue">When this method returns, contains the value of the first option with the name. It is an empty string if the option was specified without a value, and <see langword="null"/> if the option was not specified.</param>
+    /// <returns><see langword="true"/> if the option was specified, with or without a value.</returns>
     public bool TryGetOptionValue(string optionName, [MaybeNullWhen(false)] out string optionValue)
     {
         foreach (ref readonly var x in CollectionsMarshal.AsSpan(this.options))
@@ -91,30 +114,30 @@ public class UnitArguments
     }
 
     /// <summary>
-    /// Determines whether the specified option exists in the argument list.
+    /// Determines whether the specified option exists, with or without a value.
     /// </summary>
-    /// <param name="optionName">The option name to check for.</param>
-    /// <returns><c>true</c> if the option exists; otherwise, <c>false</c>.</returns>
+    /// <param name="optionName">The option name without dashes (not case-sensitive).</param>
+    /// <returns><see langword="true"/> if the option was specified.</returns>
     public bool ContainsOption(string optionName)
         => this.TryGetOptionValue(optionName, out _);
 
     /// <summary>
-    /// Determines whether the specified value exists in the argument list.
+    /// Determines whether the specified value exists. Option names and option values are not searched.
     /// </summary>
-    /// <param name="value">The value to check for.</param>
-    /// <returns><c>true</c> if the value exists; otherwise, <c>false</c>.</returns>
+    /// <param name="value">The value to search for (case-sensitive).</param>
+    /// <returns><see langword="true"/> if the value was specified.</returns>
     public bool ContainsValue(string value) => this.values.Contains(value);
 
     /// <summary>
-    /// Gets an enumerable collection of all values (non-option arguments).
+    /// Gets the values, which are neither option names nor option values, in the order in which they were specified.
     /// </summary>
-    /// <returns>An enumerable of argument values.</returns>
+    /// <returns>The values.</returns>
     public IEnumerable<string> GetValues() => this.values;
 
     /// <summary>
-    /// Gets an enumerable collection of all options and their associated values.
+    /// Gets all the options in the order in which they were specified, including repeated ones.
     /// </summary>
-    /// <returns>An enumerable of option name and value pairs.</returns>
+    /// <returns>The names without dashes, and the values (an empty string if the option was specified without a value).</returns>
     public IEnumerable<(string OptionName, string OptionValue)> GetOptions() => this.options;
 
     private static string RemoveQuotes(ReadOnlySpan<char> value)

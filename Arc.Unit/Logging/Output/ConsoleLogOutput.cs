@@ -6,20 +6,22 @@ using Arc.Threading;
 namespace Arc.Unit;
 
 /// <summary>
-/// <see cref="ILogOutput"/> which writes logs to the console via <see cref="IConsoleService"/>.<br/>
-/// Logs are written immediately, or buffered and written by a background worker when <see cref="ConsoleLogOutputOptions.EnableBuffering"/> is set.
+/// Writes logs to the console through <see cref="IConsoleService"/>. This is the default output of all the levels.
 /// </summary>
+/// <remarks>
+/// Each log is written immediately on the calling thread. If <see cref="ConsoleLogOutputOptions.EnableBuffering"/> is enabled, a background worker writes the logs.
+/// </remarks>
 public class ConsoleLogOutput : BufferedLogOutput
 {
     private readonly ConsoleLogOutputOptions options;
     private readonly ConsoleLogOutputWorker? worker;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="ConsoleLogOutput"/> class.
+    /// Initializes a new instance of the <see cref="ConsoleLogOutput"/> class. Do not change the options afterwards, because most of them are read only here.
     /// </summary>
-    /// <param name="root"><see cref="ExecutionRoot"/> which owns the background worker.</param>
-    /// <param name="logUnit"><see cref="LogUnit"/>.</param>
-    /// <param name="options"><see cref="ConsoleLogOutputOptions"/>.</param>
+    /// <param name="root">The execution root, to which the background worker belongs.</param>
+    /// <param name="logUnit">The log unit, which flushes this output.</param>
+    /// <param name="options">The options.</param>
     public ConsoleLogOutput(ExecutionRoot root, LogUnit logUnit, ConsoleLogOutputOptions options)
         : base(logUnit)
     {

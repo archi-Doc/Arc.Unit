@@ -3,54 +3,41 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Defines a centralized logging service that provides typed logger access, <br/>
-/// level-filtered writer creation, and console output integration.
+/// Creates loggers and writers for any log source. It is used if the log source is known only at runtime, and in filters.
 /// </summary>
+/// <remarks>
+/// If the log source is known at compile time, inject <see cref="ILogger{TLogSource}"/> instead. This service is registered as a scoped service, and can also be injected into singletons.
+/// </remarks>
 public interface ILogService
 {
     /// <summary>
-    /// Gets a <see cref="LogWriter"/> for the specified source type and log level.
+    /// Gets the writer for the specified log source and level.
     /// </summary>
-    /// <typeparam name="TLogSource">
-    /// The source type used to categorize and route log messages.
-    /// </typeparam>
-    /// <param name="logLevel">
-    /// The log level for the requested writer. Defaults to <see cref="LogLevel.Information"/>.
-    /// </param>
-    /// <returns>
-    /// A configured <see cref="LogWriter"/> when logging is available for the requested level; otherwise, <see langword="null"/>.
-    /// </returns>
+    /// <typeparam name="TLogSource">The log source.</typeparam>
+    /// <param name="logLevel">The level of the logs.</param>
+    /// <returns>The writer, or <see langword="null"/> if logs of this source and level are not written.</returns>
+    /// <exception cref="InvalidOperationException">The filter is not registered in the DI container, or the output cannot be created (e.g. the options type of <see cref="FileLogOutput{TOptions}"/> is not registered).</exception>
+    /// <remarks>
+    /// A filter calls this method to send a log to another output. In this case, <typeparamref name="TLogSource"/> only selects the output through the resolvers, and the source of the log is not changed.
+    /// </remarks>
     LogWriter? GetWriter<TLogSource>(LogLevel logLevel = LogLevel.Information);
 
     /// <summary>
-    /// Gets a typed logger associated with the specified source type.
+    /// Gets the logger of the specified log source.
     /// </summary>
-    /// <typeparam name="TLogSource">
-    /// The source type used to categorize and route log messages.
-    /// </typeparam>
-    /// <returns>
-    /// An <see cref="ILogger{TLogSource}"/> instance for the specified source type.
-    /// </returns>
+    /// <typeparam name="TLogSource">The log source.</typeparam>
+    /// <returns>The same instance as the injected <see cref="ILogger{TLogSource}"/>.</returns>
     ILogger<TLogSource> GetLogger<TLogSource>();
 
     /// <summary>
-    /// Gets a logger associated with the specified source type.
+    /// Gets the logger of a log source which is known only at runtime.
     /// </summary>
-    /// <param name="logSourceType">
-    /// The source type used to categorize and route log messages.
-    /// </param>
-    /// <returns>
-    /// An <see cref="ILogger"/> instance for the specified source type.
-    /// </returns>
-    /// <remarks>
-    /// A new instance is returned for each call, and the returned instance cannot be cast to <see cref="ILogger{TLogSource}"/><br/>
-    /// (a generic type is not constructed at runtime, so that the method works with Native AOT).<br/>
-    /// Use <see cref="GetLogger{TLogSource}()"/> when the log source type is known at compile time.
-    /// </remarks>
+    /// <param name="logSourceType">The log source.</param>
+    /// <returns>A new logger. Keep and reuse it. It cannot be cast to <see cref="ILogger{TLogSource}"/>.</returns>
     ILogger GetLogger(Type logSourceType);
 
     /// <summary>
-    /// Gets the console service used for console-oriented output operations.
+    /// Gets the console service, which is used by <see cref="ConsoleLogOutput"/>.
     /// </summary>
     IConsoleService ConsoleService { get; }
 }

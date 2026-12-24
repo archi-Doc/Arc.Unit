@@ -3,15 +3,15 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Represents a pair of foreground and background console colors.
+/// A pair of a foreground color and a background color.
 /// </summary>
 public readonly record struct ConsoleColorPair
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="ConsoleColorPair"/> struct.
     /// </summary>
-    /// <param name="foreground">The foreground color (<see cref="ConsoleHelper.DefaultColor"/> for the default color).</param>
-    /// <param name="background">The background color (<see cref="ConsoleHelper.DefaultColor"/> for the default color).</param>
+    /// <param name="foreground">The foreground color. Use <see cref="ConsoleHelper.DefaultColor"/> to not change the color.</param>
+    /// <param name="background">The background color. Use <see cref="ConsoleHelper.DefaultColor"/> to not change it.</param>
     public ConsoleColorPair(ConsoleColor foreground, ConsoleColor background)
     {
         this.Foreground = foreground;

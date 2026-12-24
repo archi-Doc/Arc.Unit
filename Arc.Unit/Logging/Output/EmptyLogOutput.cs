@@ -3,8 +3,11 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// <see cref="ILogOutput"/> which discards all logs.
+/// A log output which discards the logs.
 /// </summary>
+/// <remarks>
+/// To disable logs, it is more efficient not to set an output, because <see cref="ILogger.GetWriter(LogLevel)"/> then returns <see langword="null"/> and the messages are not created.
+/// </remarks>
 public class EmptyLogOutput : ILogOutput
 {
     /// <summary>

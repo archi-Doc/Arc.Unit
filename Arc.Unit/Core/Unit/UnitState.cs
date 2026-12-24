@@ -3,22 +3,22 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Optional application-managed lifecycle state. Arc.Unit does not update this value automatically.
+/// General-purpose states for the objects of an application. Arc.Unit does not set or read them.
 /// </summary>
 public enum UnitState : byte
 {
     /// <summary>
-    /// The object is in its initial state and has not yet been activated.
+    /// The object has not been activated yet.
     /// </summary>
     Initial,
 
     /// <summary>
-    /// The object is active and valid.
+    /// The object is active.
     /// </summary>
     Active,
 
     /// <summary>
-    /// The object has been disposed and cannot be reused.
+    /// The object has been disposed, and cannot be used again.
     /// </summary>
     Disposed,
 }

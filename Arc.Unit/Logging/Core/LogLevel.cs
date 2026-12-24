@@ -3,32 +3,32 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Specifies the meaning and relative importance of log events.
+/// The importance of a log. The values are ordered, so they can be compared (e.g. <c>logLevel >= LogLevel.Warning</c>).
 /// </summary>
 public enum LogLevel : byte
 {
     /// <summary>
-    /// For debugging. Events that aren't necessarily observable from the outside.
+    /// Detailed information for debugging.
     /// </summary>
     Debug,
 
     /// <summary>
-    /// Normal behavior.
+    /// Normal behavior. This is the default level.
     /// </summary>
     Information,
 
     /// <summary>
-    /// Unexpected events. Application will continue.
+    /// Something unexpected happened, but the application can continue.
     /// </summary>
     Warning,
 
     /// <summary>
-    /// Functionality is unavailable. Application may or may not continue.
+    /// A function failed. The application may or may not continue.
     /// </summary>
     Error,
 
     /// <summary>
-    /// Critical errors causing complete failure of the application.
+    /// A critical error, after which the application cannot continue.
     /// </summary>
     Fatal,
 }

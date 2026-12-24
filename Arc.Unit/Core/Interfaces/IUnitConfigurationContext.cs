@@ -6,55 +6,76 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Arc.Unit;
 
 /// <summary>
-/// Provides contextual information and configuration methods used during the configuration phase of a unit.
+/// The context of <see cref="UnitBuilder.Configure(Action{IUnitConfigurationContext})"/>, which registers services, units, commands and log outputs.
 /// </summary>
+/// <remarks>
+/// Use the extension methods of <see cref="UnitConfigurationContextExtensions"/> to register services and units (e.g. <c>context.AddSingleton&lt;MyService&gt;()</c>).
+/// </remarks>
 public interface IUnitConfigurationContext : IUnitPreConfigurationContext, IUnitCommandContext
 {
     /// <summary>
-    /// Gets the <see cref="IServiceCollection"/> used for dependency injection and service registration.
+    /// Gets the service collection of the DI container. Use it for registrations which have no extension method (e.g. factories, existing instances and open generic types).
     /// </summary>
     IServiceCollection Services { get; }
 
     /// <summary>
-    /// Adds a log output resolver that determines the appropriate <see cref="ILogOutput"/> and <see cref="ILogFilter"/>
-    /// based on the log source and <see cref="LogLevel"/>.
+    /// Adds a resolver, which selects the log output and the filter for each log source and level.
     /// </summary>
-    /// <param name="resolver">The <see cref="LogOutputResolver"/> to add.</param>
+    /// <param name="resolver">The resolver to add.</param>
+    /// <remarks>
+    /// The resolvers run in the order in which they were added, and a later one can change the result of the earlier ones.
+    /// The default resolver is the first, and writes all the levels to <see cref="ConsoleLogOutput"/>. Call <see cref="ClearLogOutputResolvers()"/> before this method to remove it.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// <![CDATA[
+    /// context.ClearLogOutputResolvers();
+    /// context.AddLogOutputResolver(x =>
+    /// {
+    ///     if (x.LogLevel >= LogLevel.Information)
+    ///     {// Debug has no output, and is not written.
+    ///         x.SetOutput<ConsoleAndFileLogOutput>();
+    ///     }
+    /// });
+    /// ]]>
+    /// </code>
+    /// </example>
     void AddLogOutputResolver(LogOutputResolver resolver);
 
     /// <summary>
-    /// Clears all registered log output resolvers from the context.
+    /// Removes all the resolvers which have been added so far, including the default one. No log is written unless another resolver is added.
     /// </summary>
     void ClearLogOutputResolvers();
 
     /// <summary>
-    /// Adds a command type to the configuration context.
+    /// Registers a top-level command in the DI container, and adds it to <see cref="UnitContext.CommandTypes"/>.
     /// </summary>
-    /// <param name="commandType">The <see cref="Type"/> of the command to add.</param>
-    /// <param name="lifetime">The service lifetime for the command.</param>
-    /// <returns><see langword="true"/> if the command was successfully added; otherwise, <see langword="false"/>.</returns>
+    /// <param name="commandType">The type of the command. All its members are preserved when the application is trimmed, because a command-line parser may use reflection.</param>
+    /// <param name="lifetime">The service lifetime of the command.</param>
+    /// <returns><see langword="true"/> if the command was added; <see langword="false"/> if it had already been added.</returns>
     /// <remarks>
-    /// All the members of <paramref name="commandType"/> are preserved when the application is trimmed,
-    /// since the command type is usually processed by a command-line parser using reflection.
+    /// Arc.Unit only stores the types, and a command-line parser runs the commands.<br/>
+    /// With SimpleCommandLine, use its generic extension methods instead (e.g. <c>context.AddCommand&lt;MyCommand, MyOptions&gt;()</c>), which also register the command for the parser.
     /// </remarks>
     bool AddCommand([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type commandType, ServiceLifetime lifetime = ServiceLifetime.Scoped);
 
     /// <summary>
-    /// Adds a subcommand type to the configuration context.
+    /// Registers a command in the DI container, and adds it to <see cref="UnitContext.SubcommandTypes"/>, a second list which is separate from the top-level commands.
     /// </summary>
-    /// <param name="commandType">The <see cref="Type"/> of the subcommand to add.</param>
-    /// <param name="lifetime">The service lifetime for the command.</param>
-    /// <returns><see langword="true"/> if the subcommand was successfully added; otherwise, <see langword="false"/>.</returns>
+    /// <param name="commandType">The type of the command. All its members are preserved when the application is trimmed, because a command-line parser may use reflection.</param>
+    /// <param name="lifetime">The service lifetime of the command.</param>
+    /// <returns><see langword="true"/> if the command was added; <see langword="false"/> if it had already been added.</returns>
     /// <remarks>
-    /// All the members of <paramref name="commandType"/> are preserved when the application is trimmed,
-    /// since the command type is usually processed by a command-line parser using reflection.
+    /// To add child commands to a specific command, use <see cref="IUnitCommandContext.GetCommandGroup(Type)"/>.
     /// </remarks>
     bool AddSubcommand([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type commandType, ServiceLifetime lifetime = ServiceLifetime.Scoped);
 
     /// <summary>
-    /// Registers the specified type so that an instance is created by <see cref="UnitContext.CreateInstances()"/>.<br/>
-    /// The type must also be registered in <see cref="Services"/> (<see cref="UnitConfigurationContextExtensions.AddSingletonUnit{TUnit}(IUnitConfigurationContext)"/> does both).
+    /// Adds a type to the types which are created by <see cref="UnitContext.CreateInstances()"/>.
     /// </summary>
-    /// <typeparam name="T">The type to be instantiated.</typeparam>
+    /// <typeparam name="T">The service type. It must also be registered in the DI container.</typeparam>
+    /// <remarks>
+    /// <see cref="UnitConfigurationContextExtensions.AddSingletonUnit{TUnit}(IUnitConfigurationContext)"/> calls this method. Use this method directly for a unit which is registered in another way, or for a service which must be created at startup.
+    /// </remarks>
     void RegisterInstanceCreation<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>();
 }

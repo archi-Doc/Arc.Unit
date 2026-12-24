@@ -7,8 +7,11 @@ using Utf8StringInterpolation;
 namespace Arc.Unit;
 
 /// <summary>
-/// Formats a <see cref="LogEvent"/> into the form of "Timestamp [Level Source(EventId)] Message".
+/// Formats a log as <c>Timestamp [Level Source(EventId)] Message</c> (e.g. <c>12:34:56.789 [WRN MyService(001A)] Retry</c>).
 /// </summary>
+/// <remarks>
+/// The levels are written as DBG, INF, WRN, ERR and FTL. The built-in outputs use this class, and your own <see cref="ILogOutput"/> can use it as well. It is thread-safe.
+/// </remarks>
 public class SimpleLogFormatter
 {
     private const int FormatBufferLength = 64;
@@ -23,17 +26,17 @@ public class SimpleLogFormatter
     /// <summary>
     /// Initializes a new instance of the <see cref="SimpleLogFormatter"/> class.
     /// </summary>
-    /// <param name="options"><see cref="SimpleLogFormatterOptions"/>.</param>
+    /// <param name="options">The options, which specify the format.</param>
     public SimpleLogFormatter(SimpleLogFormatterOptions options)
     {
         this.options = options;
     }
 
     /// <summary>
-    /// Formats the log event into a string.
+    /// Formats a log into a string, with colors if <see cref="SimpleLogFormatterOptions.EnableColor"/> is enabled.
     /// </summary>
-    /// <param name="logEvent">The log event to be formatted.</param>
-    /// <returns>The formatted text.</returns>
+    /// <param name="logEvent">The log.</param>
+    /// <returns>The text without a line terminator.</returns>
     public string Format(LogEvent logEvent)
     {
         var sb = RentStringBuilder();
@@ -49,10 +52,10 @@ public class SimpleLogFormatter
     }
 
     /// <summary>
-    /// Formats the log event and appends it to the specified <see cref="StringBuilder"/>.
+    /// Formats a log into a <see cref="StringBuilder"/>, with colors if <see cref="SimpleLogFormatterOptions.EnableColor"/> is enabled. No line terminator is appended.
     /// </summary>
-    /// <param name="builder">The <see cref="StringBuilder"/> to append to.</param>
-    /// <param name="logEvent">The log event to be formatted.</param>
+    /// <param name="builder">The string builder to which the text is appended.</param>
+    /// <param name="logEvent">The log.</param>
     public void Format(StringBuilder builder, LogEvent logEvent)
     {// Timestamp [Level Source(EventId)] Message
         var logLevelColors = GetLogLevelConsoleColors(logEvent.LogLevel);
@@ -124,10 +127,10 @@ public class SimpleLogFormatter
     }
 
     /// <summary>
-    /// Formats a UTF-8 line without color escape sequences, regardless of EnableColor.
+    /// Formats a log into UTF-8 text, always without colors.
     /// </summary>
-    /// <param name="logEvent">The log event to be formatted.</param>
-    /// <returns>The formatted UTF-8 text.</returns>
+    /// <param name="logEvent">The log.</param>
+    /// <returns>The text with a line terminator.</returns>
     public byte[] FormatUtf8(LogEvent logEvent)
     {
         using var buffer = Utf8String.CreateWriter(out var writer);
@@ -137,10 +140,10 @@ public class SimpleLogFormatter
     }
 
     /// <summary>
-    /// Appends a UTF-8 line without color escape sequences to the writer.
+    /// Formats a log into UTF-8 text, always without colors, and appends a line terminator.
     /// </summary>
-    /// <param name="writer">The UTF-8 writer to write to.</param>
-    /// <param name="logEvent">The log event to be formatted.</param>
+    /// <param name="writer">The writer to which the text is appended.</param>
+    /// <param name="logEvent">The log.</param>
     public void FormatUtf8(ref Utf8StringWriter<ArrayBufferWriter<byte>> writer, LogEvent logEvent)
     {// Timestamp [Level Source(EventId)] Message
         // Timestamp

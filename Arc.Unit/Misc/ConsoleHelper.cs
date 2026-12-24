@@ -3,54 +3,57 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Provides console escape sequences (ANSI/VT100) and color conversion helpers.
+/// Escape sequences (ANSI/VT100) for the console, and conversion between them and <see cref="ConsoleColor"/>.
 /// </summary>
+/// <remarks>
+/// To write colored text, use the <c>color</c> parameter of <see cref="IConsoleService"/>. Use this class to compose your own sequences (e.g. cursor movement).
+/// </remarks>
 public static class ConsoleHelper
 {
     /// <summary>
-    /// Represents the default console color (the color is not changed).
+    /// The value which means "do not change the color".
     /// </summary>
     public const ConsoleColor DefaultColor = (ConsoleColor)(-1);
 
     /// <summary>
-    /// The escape sequence which resets the foreground color to the default.
+    /// The escape sequence which resets the foreground color and the bold attribute.
     /// </summary>
     public const string DefaultForegroundColorEscapeCode = "[39m[22m"; // reset to default foreground color
 
     /// <summary>
-    /// The escape sequence which resets the background color to the default.
+    /// The escape sequence which resets the background color.
     /// </summary>
     public const string DefaultBackgroundColorEscapeCode = "[49m"; // reset to the background color
 
     /// <summary>
-    /// Provides extension properties for <see cref="InputResultKind"/> to simplify result checks.
+    /// Extension properties of <see cref="InputResultKind"/>, which have the same names as the properties of <see cref="InputResult"/>.
     /// </summary>
-    /// <param name="inputResultKind">The <see cref="InputResultKind"/> value to evaluate.</param>
+    /// <param name="inputResultKind">The kind of the result.</param>
     extension(InputResultKind inputResultKind)
     {
         /// <summary>
-        /// Gets a value indicating whether the result is <see cref="InputResultKind.Success"/> (success or 'Yes').
+        /// Gets a value indicating whether the kind is <see cref="InputResultKind.Success"/>.
         /// </summary>
         public bool IsSuccess => inputResultKind == InputResultKind.Success;
 
         /// <summary>
-        /// Gets a value indicating whether the result is <see cref="InputResultKind.No"/>.
+        /// Gets a value indicating whether the kind is <see cref="InputResultKind.No"/>.
         /// </summary>
         public bool IsNo => inputResultKind == InputResultKind.No;
 
         /// <summary>
-        /// Gets a value indicating whether the input is canceled.
+        /// Gets a value indicating whether the kind is <see cref="InputResultKind.Canceled"/>.
         /// </summary>
         public bool IsCanceled => inputResultKind == InputResultKind.Canceled;
 
         /// <summary>
-        /// Gets a value indicating whether the input is terminated.
+        /// Gets a value indicating whether the kind is <see cref="InputResultKind.Terminated"/>.
         /// </summary>
         public bool IsTerminated => inputResultKind == InputResultKind.Terminated;
     }
 
     /// <summary>
-    /// Gets the line terminator of the current environment.
+    /// Gets the line terminator of the platform (<see cref="Environment.NewLine"/>).
     /// </summary>
     public static ReadOnlySpan<char> NewLineSpan => Environment.NewLine;
 
@@ -100,7 +103,7 @@ public static class ConsoleHelper
     public static ReadOnlySpan<char> ShowCursorSpan => "[?25h";
 
     /// <summary>
-    /// Gets the prefix of the cursor position sequence (row and column follow).
+    /// Gets the first part of the sequence which moves the cursor. Append the row and the column, starting from 1: <c>row;columnH</c>.
     /// </summary>
     public static ReadOnlySpan<char> CursorPositionPrefixSpan => "["; // "\e[n;mH
 
@@ -110,10 +113,10 @@ public static class ConsoleHelper
     public static ReadOnlySpan<char> MoveCursorHomeSpan => "[0;0H";
 
     /// <summary>
-    /// Gets the escape sequence which sets the specified foreground color.
+    /// Gets the escape sequence which sets the foreground color.
     /// </summary>
-    /// <param name="color">The foreground color.</param>
-    /// <returns>The escape sequence (<see cref="DefaultForegroundColorEscapeCode"/> if the color is not supported).</returns>
+    /// <param name="color">The color.</param>
+    /// <returns>The escape sequence, or <see cref="DefaultForegroundColorEscapeCode"/> for <see cref="DefaultColor"/>.</returns>
     public static string GetForegroundColorEscapeCode(ConsoleColor color)
     {
         return color switch
@@ -139,10 +142,10 @@ public static class ConsoleHelper
     }
 
     /// <summary>
-    /// Gets the escape sequence which sets the specified background color.
+    /// Gets the escape sequence which sets the background color.
     /// </summary>
-    /// <param name="color">The background color.</param>
-    /// <returns>The escape sequence (<see cref="DefaultBackgroundColorEscapeCode"/> if the color is not supported).</returns>
+    /// <param name="color">The color.</param>
+    /// <returns>The escape sequence, or <see cref="DefaultBackgroundColorEscapeCode"/> for <see cref="DefaultColor"/>.</returns>
     public static string GetBackgroundColorEscapeCode(ConsoleColor color)
     {
         return color switch
@@ -168,12 +171,12 @@ public static class ConsoleHelper
     }
 
     /// <summary>
-    /// Converts an SGR parameter (30-37, 39, 90-97) into a foreground color.
+    /// Converts the parameter of a color sequence (SGR) into a foreground color.
     /// </summary>
-    /// <param name="code">The SGR parameter of the escape sequence.</param>
-    /// <param name="isBright"><see langword="true"/> if the bright (bold) attribute is set.</param>
-    /// <param name="color">When this method returns, contains the color, or <see langword="null"/> for the default color.</param>
-    /// <returns><see langword="true"/> if <paramref name="code"/> is a foreground color parameter.</returns>
+    /// <param name="code">The parameter (30-37, 39 or 90-97).</param>
+    /// <param name="isBright"><see langword="true"/> if the bold attribute is set, which makes the colors 30-37 bright.</param>
+    /// <param name="color">When this method returns, contains the color, or <see langword="null"/> if <paramref name="code"/> is 39 (the default color) or is not a foreground color.</param>
+    /// <returns><see langword="true"/> if <paramref name="code"/> is a foreground color.</returns>
     public static bool TryGetForegroundColor(int code, bool isBright, out ConsoleColor? color)
     {
         color = code switch
@@ -201,11 +204,11 @@ public static class ConsoleHelper
     }
 
     /// <summary>
-    /// Converts an SGR parameter (40-47, 49, 100-107) into a background color.
+    /// Converts the parameter of a color sequence (SGR) into a background color.
     /// </summary>
-    /// <param name="code">The SGR parameter of the escape sequence.</param>
-    /// <param name="color">When this method returns, contains the color, or <see langword="null"/> for the default color.</param>
-    /// <returns><see langword="true"/> if <paramref name="code"/> is a background color parameter.</returns>
+    /// <param name="code">The parameter (40-47, 49 or 100-107).</param>
+    /// <param name="color">When this method returns, contains the color, or <see langword="null"/> if <paramref name="code"/> is 49 (the default color) or is not a background color.</param>
+    /// <returns><see langword="true"/> if <paramref name="code"/> is a background color.</returns>
     public static bool TryGetBackgroundColor(int code, out ConsoleColor? color)
     {
         color = code switch
