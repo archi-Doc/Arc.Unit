@@ -3,8 +3,14 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Provides the log source/level to <see cref="LogOutputResolver"/>, and receives the resolved output and filter.
+/// Passed to <see cref="LogOutputResolver"/> to select the output and the filter for <see cref="LogSourceType"/> and <see cref="LogLevel"/>.
 /// </summary>
+/// <remarks>
+/// The context is shared by all the resolvers. Initially there is no output, and the default resolver (if not cleared) sets <see cref="ConsoleLogOutput"/>.<br/>
+/// A log source and level has one output. To write to several outputs, use <see cref="ConsoleAndFileLogOutput"/>, or an <see cref="ILogOutput"/> which calls the others.<br/>
+/// The output and the filter are resolved from the DI container, so register your own types as singletons. If the output is not registered, the logs are discarded without an error.
+/// If the filter or a constructor parameter of the output is not registered, <see cref="ILogger.GetWriter(LogLevel)"/> throws an exception.
+/// </remarks>
 public sealed class LogOutputResolverContext
 {
     internal LogOutputResolverContext(Type logSourceType, LogLevel logLevel)
@@ -14,29 +20,29 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Gets the log source type to be resolved (the category of the log).
+    /// Gets the log source (e.g. compare it with <c>typeof(MyClass)</c>).
     /// </summary>
     public Type LogSourceType { get; }
 
     /// <summary>
-    /// Gets the log level to be resolved.
+    /// Gets the level.
     /// </summary>
     public LogLevel LogLevel { get; }
 
     /// <summary>
-    /// Gets the resolved log output type (<see langword="null"/>: no log is written).
+    /// Gets the current output type, or <see langword="null"/> if the logs are not written.
     /// </summary>
     public Type? LogOutputType { get; private set; }
 
     /// <summary>
-    /// Gets the resolved log filter type (<see langword="null"/>: no filter is applied).
+    /// Gets the current filter type, or <see langword="null"/> if there is no filter.
     /// </summary>
     public Type? LogFilterType { get; private set; }
 
     /// <summary>
-    /// Sets the log output.
+    /// Sets the output. This replaces the output set by the earlier resolvers.
     /// </summary>
-    /// <typeparam name="TLogOutput">The type of <see cref="ILogOutput"/>.</typeparam>
+    /// <typeparam name="TLogOutput">The type of the output (e.g. <see cref="ConsoleLogOutput"/>, <see cref="ConsoleAndFileLogOutput"/> or <see cref="FileLogOutput{TOptions}"/>).</typeparam>
     public void SetOutput<TLogOutput>()
         where TLogOutput : ILogOutput
     {
@@ -44,9 +50,9 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Sets the log output.
+    /// Sets the output. This replaces the output set by the earlier resolvers.
     /// </summary>
-    /// <param name="logOutputType">The type which implements <see cref="ILogOutput"/>.</param>
+    /// <param name="logOutputType">The type of the output.</param>
     /// <exception cref="ArgumentException"><paramref name="logOutputType"/> does not implement <see cref="ILogOutput"/>.</exception>
     public void SetOutput(Type logOutputType)
     {
@@ -59,9 +65,9 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Sets the log filter.
+    /// Sets the filter, which is called for each log before the output. This replaces the filter set by the earlier resolvers.
     /// </summary>
-    /// <typeparam name="TLogFilter">The type of <see cref="ILogFilter"/>.</typeparam>
+    /// <typeparam name="TLogFilter">The type of the filter.</typeparam>
     public void SetFilter<TLogFilter>()
         where TLogFilter : ILogFilter
     {
@@ -69,9 +75,9 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Sets the log filter.
+    /// Sets the filter, which is called for each log before the output. This replaces the filter set by the earlier resolvers.
     /// </summary>
-    /// <param name="logFilterType">The type which implements <see cref="ILogFilter"/>.</param>
+    /// <param name="logFilterType">The type of the filter.</param>
     /// <exception cref="ArgumentException"><paramref name="logFilterType"/> does not implement <see cref="ILogFilter"/>.</exception>
     public void SetFilter(Type logFilterType)
     {
@@ -84,10 +90,10 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Sets the log output and the log filter.
+    /// Sets the output and the filter.
     /// </summary>
-    /// <typeparam name="TLogOutput">The type of <see cref="ILogOutput"/>.</typeparam>
-    /// <typeparam name="TLogFilter">The type of <see cref="ILogFilter"/>.</typeparam>
+    /// <typeparam name="TLogOutput">The type of the output.</typeparam>
+    /// <typeparam name="TLogFilter">The type of the filter.</typeparam>
     public void SetOutputAndFilter<TLogOutput, TLogFilter>()
         where TLogOutput : ILogOutput
         where TLogFilter : ILogFilter
@@ -97,9 +103,9 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Sets the log output if it has not been set yet.
+    /// Sets the output if no output has been set yet. With the default resolver, an output is always set.
     /// </summary>
-    /// <typeparam name="TLogOutput">The type of <see cref="ILogOutput"/>.</typeparam>
+    /// <typeparam name="TLogOutput">The type of the output.</typeparam>
     public void TrySetOutput<TLogOutput>()
         where TLogOutput : ILogOutput
     {
@@ -107,9 +113,9 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Sets the log filter if it has not been set yet.
+    /// Sets the filter if no filter has been set yet.
     /// </summary>
-    /// <typeparam name="TLogFilter">The type of <see cref="ILogFilter"/>.</typeparam>
+    /// <typeparam name="TLogFilter">The type of the filter.</typeparam>
     public void TrySetFilter<TLogFilter>()
         where TLogFilter : ILogFilter
     {
@@ -117,10 +123,10 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Sets the log output and the log filter if they have not been set yet.
+    /// Sets the output if no output has been set yet, and the filter if no filter has been set yet.
     /// </summary>
-    /// <typeparam name="TLogOutput">The type of <see cref="ILogOutput"/>.</typeparam>
-    /// <typeparam name="TLogFilter">The type of <see cref="ILogFilter"/>.</typeparam>
+    /// <typeparam name="TLogOutput">The type of the output.</typeparam>
+    /// <typeparam name="TLogFilter">The type of the filter.</typeparam>
     public void TrySetOutputAndFilter<TLogOutput, TLogFilter>()
         where TLogOutput : ILogOutput
         where TLogFilter : ILogFilter
@@ -130,7 +136,7 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Clears the log output (no log is written).
+    /// Removes the output, so that the logs are not written.
     /// </summary>
     public void ClearOutput()
     {
@@ -138,7 +144,7 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Clears the log filter.
+    /// Removes the filter.
     /// </summary>
     public void ClearFilter()
     {
@@ -146,7 +152,7 @@ public sealed class LogOutputResolverContext
     }
 
     /// <summary>
-    /// Clears the log output and the log filter.
+    /// Removes the output and the filter, so that the logs are not written.
     /// </summary>
     public void ClearOutputAndFilter()
     {

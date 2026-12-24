@@ -3,11 +3,10 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Provides a lightweight writer that emits log messages through an associated <see cref="LogBroker"/>.
+/// Writes logs of a specific source and level. Get it from <see cref="ILogger.GetWriter(LogLevel)"/>.
 /// </summary>
 /// <remarks>
-/// This type is immutable and delegates logging behavior to the broker configuration,
-/// including optional filtering and output routing. A default writer discards messages.
+/// The writer is immutable and thread-safe, and can be kept to write several logs. A default instance discards the logs.
 /// </remarks>
 public readonly record struct LogWriter
 {
@@ -23,14 +22,13 @@ public readonly record struct LogWriter
     }
 
     /// <summary>
-    /// Writes a log message using the current broker configuration.
+    /// Writes a log.
     /// </summary>
-    /// <param name="message">The message text to write.</param>
-    /// <param name="eventId">An optional event identifier used to correlate log entries.</param>
+    /// <param name="message">The message. Use an interpolated string to include values, and <c>exception.ToString()</c> to include an exception.</param>
+    /// <param name="eventId">A number which identifies the type of the event. It is written in hexadecimal by default (e.g. <c>(001A)</c>), and omitted if it is 0.</param>
     /// <remarks>
-    /// When a filter delegate is configured, the filter may return a different <see cref="LogWriter"/>
-    /// instance that controls the final log level and destination. The original source and service are preserved;
-    /// the destination filter is not applied again.
+    /// If a filter is set, it can discard the log or change the output and the level.<br/>
+    /// An exception thrown by the filter or the output is passed to the caller. The built-in outputs do not throw if the console or the file is not available.
     /// </remarks>
     public void Write(string message, long eventId = default)
     {
@@ -58,7 +56,10 @@ public readonly record struct LogWriter
     private readonly LogBroker logBroker;
 
     /// <summary>
-    /// Gets the output type, or <see cref="EmptyLogOutput"/> for a default writer.
+    /// Gets the type of the output (e.g. <see cref="ConsoleLogOutput"/>). It is <see cref="EmptyLogOutput"/> for a default instance.
     /// </summary>
+    /// <remarks>
+    /// It can be a class derived from the selected type (e.g. for <see cref="FileLogOutput{TOptions}"/>), so compare it with <c>IsAssignableTo()</c>, not with <c>==</c>.
+    /// </remarks>
     public Type OutputType => this.logBroker?.OutputType ?? typeof(EmptyLogOutput);
 }

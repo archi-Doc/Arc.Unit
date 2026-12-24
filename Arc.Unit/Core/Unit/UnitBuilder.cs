@@ -9,10 +9,44 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Arc.Unit;
 
 /// <summary>
-/// Builder class of unit which creates the specified type of product.<br/>
-/// <b>Unit = Builder + Product(Instance) + Function</b>
+/// A <see cref="UnitBuilder"/> which creates a product of a custom type. Derive from it to define the builder of a reusable unit.
 /// </summary>
-/// <typeparam name="TProduct">The type of product created by <see cref="Build(string?)"/>.</typeparam>
+/// <remarks>
+/// <b>Unit = Builder + Product (Instance) + Function</b>: a reusable unit consists of a builder (this class) which registers the services, a product (<see cref="UnitProduct"/>) which is the built instance, and a function (<see cref="UnitBase"/>) which does the work.<br/>
+/// See <see cref="UnitBuilder"/> for the build process.
+/// </remarks>
+/// <typeparam name="TProduct">The type of the product. It is created by the DI container as a singleton, so its public constructor can receive <see cref="UnitContext"/> and other registered services.</typeparam>
+/// <example>
+/// <code>
+/// <![CDATA[
+/// public class MyUnit : UnitBase
+/// {
+///     public class Builder : UnitBuilder<Product>
+///     {
+///         public Builder()
+///         {
+///             this.Configure(context => context.AddSingletonUnit<MyUnit>());
+///         }
+///     }
+///
+///     public class Product : UnitProduct
+///     {
+///         public Product(UnitContext context)
+///             : base(context)
+///         {
+///         }
+///     }
+///
+///     public MyUnit(UnitContext context)
+///         : base(context)
+///     {
+///     }
+/// }
+///
+/// MyUnit.Product product = new MyUnit.Builder().Build(args);
+/// ]]>
+/// </code>
+/// </example>
 public class UnitBuilder<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProduct> : UnitBuilder
     where TProduct : UnitProduct
 {
@@ -50,12 +84,30 @@ public class UnitBuilder<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTy
 }
 
 /// <summary>
-/// Builder class of unit, which registers dependencies and builds a <see cref="UnitProduct"/>.<br/>
-/// Add configuration delegates with <see cref="PreConfigure(Action{IUnitPreConfigurationContext})"/>,
-/// <see cref="Configure(Action{IUnitConfigurationContext})"/> and <see cref="PostConfigure(Action{IUnitPostConfigurationContext})"/>,
-/// combine other builders with <see cref="AddBuilder(UnitBuilder)"/>, and call <see cref="Build(string?)"/> once.
+/// Collects configuration delegates, creates the DI container, and returns a <see cref="UnitProduct"/>. This is the starting point of Arc.Unit.
 /// </summary>
-/// <remarks>Configure from one thread. Concurrent or reentrant builds throw; a failed build may be retried.</remarks>
+/// <remarks>
+/// <c>Build()</c> runs the delegates in three phases:
+/// <list type="number">
+/// <item><description><see cref="PreConfigure(Action{IUnitPreConfigurationContext})"/>: read the arguments, set the unit name and the directories, and prepare options.</description></item>
+/// <item><description><see cref="Configure(Action{IUnitConfigurationContext})"/>: register services, units, commands and log outputs. The service provider is created after this phase.</description></item>
+/// <item><description><see cref="PostConfigure(Action{IUnitPostConfigurationContext})"/>: set the final values of the options. The service provider is available.</description></item>
+/// </list>
+/// In each phase, the delegates of the builders added with <see cref="AddBuilder(UnitBuilder)"/> run first, and then the delegates of this builder in the order in which they were added.<br/>
+/// A builder can be built only once. It is not thread-safe.
+/// </remarks>
+/// <example>
+/// <code>
+/// <![CDATA[
+/// var product = new UnitBuilder()
+///     .Configure(context => context.AddSingletonUnit<MyUnit>())
+///     .Build(args);
+///
+/// product.Context.CreateInstances(); // Creates MyUnit.
+/// await product.Context.SendPrepareAsync(); // Calls IUnitPreparable.PrepareAsync() of the units.
+/// ]]>
+/// </code>
+/// </example>
 public class UnitBuilder
 {
     #region FieldAndProperty
@@ -81,32 +133,47 @@ public class UnitBuilder
     }
 
     /// <summary>
-    /// Gets or sets a configuration delegate of a derived builder, which is executed after the configuration delegates of this builder.
+    /// Gets or sets an additional configuration delegate for a derived builder. It runs after the delegates which were added to this builder with <see cref="Configure(Action{IUnitConfigurationContext})"/>.
     /// </summary>
     protected Action<IUnitConfigurationContext>? CustomConfiguration { get; set; }
 
     /// <summary>
-    /// Runs the registered delegates and builds a unit (can be called only once).
+    /// Builds the unit with the arguments passed to <c>Main(string[] args)</c>.
     /// </summary>
-    /// <param name="args">Pre-split arguments. Empty values, whitespace and literal quotes are preserved.</param>
-    /// <returns><see cref="UnitProduct"/>.</returns>
+    /// <param name="args">The command-line arguments. Each element is one argument, and its spaces and quotes are preserved. The parsed arguments are available as <see cref="IUnitPreConfigurationContext.Arguments"/>.</param>
+    /// <returns>The product. Use its <see cref="UnitProduct.Context"/> to resolve services and to start the units.</returns>
     /// <exception cref="InvalidOperationException">The unit was already built, or another build is in progress.</exception>
+    /// <remarks>
+    /// This method does not create or start the units. Call <see cref="UnitContext.CreateInstances()"/> and the <c>Send*Async()</c> methods afterwards.<br/>
+    /// An exception thrown by a delegate is passed to the caller. The build can then be retried, and all the delegates run again.
+    /// </remarks>
     public virtual UnitProduct Build(string[] args) => this.Build<UnitProduct>(args);
 
     /// <summary>
-    /// Runs the registered delegates and builds a unit (can be called only once).
+    /// Builds the unit with an argument string, or without arguments.
     /// </summary>
-    /// <param name="args">Command-line arguments.</param>
-    /// <returns><see cref="UnitProduct"/>.</returns>
+    /// <param name="args">
+    /// The command line, which is split at spaces (e.g. <c>-mode Test "a b"</c>). Text enclosed in <c>"</c>, <c>'</c>, <c>"""</c> (these quotes are removed) or <c>{}</c> is kept together. Outside of them, <c>|</c> is a separate argument.
+    /// A quote after a backslash does not end the text, so a quoted path must not end with a backslash.<br/>
+    /// If it is omitted, the unit has no arguments. The arguments of the process are not read automatically.
+    /// </param>
+    /// <returns>The product. Use its <see cref="UnitProduct.Context"/> to resolve services and to start the units.</returns>
     /// <exception cref="InvalidOperationException">The unit was already built, or another build is in progress.</exception>
+    /// <remarks>
+    /// Use <see cref="Build(string[])"/> for the arguments of <c>Main</c>. Do not join them into a string, since the boundaries of the arguments would be lost.<br/>
+    /// This method does not create or start the units. Call <see cref="UnitContext.CreateInstances()"/> and the <c>Send*Async()</c> methods afterwards.
+    /// </remarks>
     public virtual UnitProduct Build(string? args = null) => this.Build<UnitProduct>(args);
 
     /// <summary>
-    /// Adds a <see cref="UnitBuilder"/> instance to the builder.<br/>
-    /// This can be called multiple times and the results will be additive.
+    /// Adds another builder, whose delegates also run when this builder is built.
     /// </summary>
-    /// <param name="unitBuilder"><see cref="UnitBuilder"/>.</param>
-    /// <returns>The same instance of the <see cref="UnitBuilder"/> for chaining.</returns>
+    /// <param name="unitBuilder">The builder to add. It only provides its delegates, and is not built by itself.</param>
+    /// <returns>This builder for method chaining.</returns>
+    /// <remarks>
+    /// In each phase, the added builders run before the delegates of this builder, which can therefore override their settings.<br/>
+    /// The same builder object runs only once, even if it is added several times or through several builders. Two objects of the same class both run.
+    /// </remarks>
     public virtual UnitBuilder AddBuilder(UnitBuilder unitBuilder)
     {
         ArgumentNullException.ThrowIfNull(unitBuilder);
@@ -115,12 +182,14 @@ public class UnitBuilder
     }
 
     /// <summary>
-    /// <b>Pre-configuration: Handles tasks such as setting options from the command line and handling load operations.</b><br/>
-    /// Adds a delegate to the builder to pre-configure the unit.<br/>
-    /// This method can be called multiple times, and all delegates will be combined.
+    /// Adds a delegate to the pre-configuration phase, which runs first.
     /// </summary>
-    /// <param name="configureDelegate">The delegate used to pre-configure the unit.</param>
-    /// <returns>The same <see cref="UnitBuilder"/> instance for method chaining.</returns>
+    /// <param name="configureDelegate">The delegate which pre-configures the unit.</param>
+    /// <returns>This builder for method chaining.</returns>
+    /// <remarks>
+    /// Use this phase to read the arguments, to load settings, to set the unit name and the directories, and to prepare options.<br/>
+    /// This method can be called multiple times, and all the delegates run.
+    /// </remarks>
     public virtual UnitBuilder PreConfigure(Action<IUnitPreConfigurationContext> configureDelegate)
     {
         ArgumentNullException.ThrowIfNull(configureDelegate);
@@ -129,12 +198,14 @@ public class UnitBuilder
     }
 
     /// <summary>
-    /// <b>Configuration: Handles registration with the DI container, adding commands, setting up the logger, and similar configuration tasks.</b><br/>
-    /// Adds a delegate to the builder to configure the unit.<br/>
-    /// This method can be called multiple times, and all delegates will be combined.
+    /// Adds a delegate to the configuration phase, which registers services, units, commands and log outputs.
     /// </summary>
-    /// <param name="configureDelegate">The delegate used to configure the unit.</param>
-    /// <returns>The same <see cref="UnitBuilder"/> instance for method chaining.</returns>
+    /// <param name="configureDelegate">The delegate which configures the unit.</param>
+    /// <returns>This builder for method chaining.</returns>
+    /// <remarks>
+    /// The service provider is created after this phase, so services cannot be registered later.<br/>
+    /// This method can be called multiple times, and all the delegates run.
+    /// </remarks>
     public virtual UnitBuilder Configure(Action<IUnitConfigurationContext> configureDelegate)
     {
         ArgumentNullException.ThrowIfNull(configureDelegate);
@@ -143,12 +214,14 @@ public class UnitBuilder
     }
 
     /// <summary>
-    /// <b>Post-configuration: Executed after creating the instance (ServiceProvider), performing follow-up operations such as option settings.</b><br/>
-    /// Adds a delegate to the builder to post-configure the unit.<br/>
-    /// This method can be called multiple times, and all delegates will be combined.
+    /// Adds a delegate to the post-configuration phase, which runs after the service provider has been created.
     /// </summary>
-    /// <param name="configureDelegate">The delegate used to post-configure the unit.</param>
-    /// <returns>The same <see cref="UnitBuilder"/> instance for method chaining.</returns>
+    /// <param name="configureDelegate">The delegate which post-configures the unit.</param>
+    /// <returns>This builder for method chaining.</returns>
+    /// <remarks>
+    /// Use this phase to set the final values of the options (e.g. a log file path which depends on the data directory). Services can be resolved, but not registered.<br/>
+    /// This method can be called multiple times, and all the delegates run.
+    /// </remarks>
     public virtual UnitBuilder PostConfigure(Action<IUnitPostConfigurationContext> configureDelegate)
     {
         ArgumentNullException.ThrowIfNull(configureDelegate);
@@ -157,9 +230,9 @@ public class UnitBuilder
     }
 
     /// <summary>
-    /// Gets the product which was created by <see cref="Build(string?)"/>.
+    /// Gets the product which was returned by <c>Build()</c>.
     /// </summary>
-    /// <returns><see cref="UnitProduct"/>.</returns>
+    /// <returns>The product.</returns>
     /// <exception cref="InvalidOperationException">The unit has not been built yet.</exception>
     public virtual UnitProduct GetBuiltProduct()
     {
@@ -172,10 +245,13 @@ public class UnitBuilder
     }
 
     /// <summary>
-    /// Sets the factory which creates an <see cref="IServiceProvider"/> from the <see cref="IServiceCollection"/><br/>
-    /// (the default factory calls <see cref="ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(IServiceCollection)"/>).
+    /// Replaces the function which creates the <see cref="IServiceProvider"/> from the registered services. Call this before <c>Build()</c>.
     /// </summary>
-    /// <param name="factory">The service provider factory.</param>
+    /// <param name="factory">The function which creates the service provider.</param>
+    /// <remarks>
+    /// The default is <see cref="ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(IServiceCollection)"/>. The factories of the added builders are not used.<br/>
+    /// Do not enable <see cref="ServiceProviderOptions.ValidateScopes"/> if singletons (e.g. units) receive <see cref="ILogger{TLogSource}"/>, because loggers are scoped services.
+    /// </remarks>
     public void SetServiceProviderFactory(Func<IServiceCollection, IServiceProvider> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);

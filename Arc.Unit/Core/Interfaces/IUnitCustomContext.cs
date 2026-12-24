@@ -3,15 +3,37 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Defines a contract for customizing the configuration context of a unit during its setup phase.
-/// Implementations can configure the <see cref="IUnitConfigurationContext"/> as needed.
+/// Implement this interface to share configuration data between builders, for example in a library which offers its own configuration methods.
 /// </summary>
+/// <remarks>
+/// Get the shared instance with <see cref="IUnitPreConfigurationContext.GetCustomContext{TContext}()"/> in the delegates of the first two phases, and store the data in it.
+/// </remarks>
+/// <example>
+/// <code>
+/// <![CDATA[
+/// public class PluginContext : IUnitCustomContext
+/// {
+///     public List<Type> PluginTypes { get; } = new();
+///
+///     void IUnitCustomContext.Configure(IUnitConfigurationContext context)
+///     {// Runs once after all the Configure() delegates.
+///         foreach (var x in this.PluginTypes)
+///         {
+///             context.Services.AddSingleton(typeof(IPlugin), x);
+///         }
+///     }
+/// }
+///
+/// // In the Configure() delegate of any builder
+/// context.GetCustomContext<PluginContext>().PluginTypes.Add(typeof(MyPlugin));
+/// ]]>
+/// </code>
+/// </example>
 public interface IUnitCustomContext
 {
     /// <summary>
-    /// Configures the provided <see cref="IUnitConfigurationContext"/> after the configuration delegates of all the builders have run.<br/>
-    /// This method can request other custom contexts. Those which have not been requested before are configured afterwards.
+    /// Uses the collected data to register services. This is called once, after the configuration delegates of all the builders and before the service provider is created.
     /// </summary>
-    /// <param name="context">The configuration context.</param>
+    /// <param name="context">The configuration context. Another custom context can be requested from it, and is configured later if it is new.</param>
     void Configure(IUnitConfigurationContext context);
 }

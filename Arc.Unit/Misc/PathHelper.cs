@@ -5,30 +5,43 @@ using System.Runtime.CompilerServices;
 namespace Arc.Unit;
 
 /// <summary>
-/// Provides helper methods for file and directory paths.<br/>
-/// Try methods suppress I/O errors. Append operations still validate arguments and honor initial cancellation.
+/// Helper methods for paths, files and directories.
 /// </summary>
+/// <remarks>
+/// The <c>Try*</c> methods return a failure value instead of throwing when an I/O operation fails.
+/// </remarks>
 public static class PathHelper
 {
     /// <summary>
-    /// Appends bytes without copying. Argument errors and initial cancellation throw; I/O errors return false.
+    /// Appends bytes to a file. The file is created if it does not exist, but its directory is not.
     /// </summary>
     /// <param name="path">The file path.</param>
     /// <param name="bytes">The bytes to append.</param>
-    /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-    /// <returns><see langword="true"/>; The bytes are successfully appended.</returns>
+    /// <param name="cancellationToken">The token which cancels the operation.</param>
+    /// <returns><see langword="true"/> if all the bytes were appended; <see langword="false"/> if the operation failed or was canceled while writing.</returns>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is <see langword="null"/> or empty.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> had already been canceled.</exception>
+    /// <remarks>
+    /// If the write fails, the original length of the file is restored where possible, so the same bytes can be appended again.
+    /// </remarks>
     public static Task<bool> TryAppendAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         return TryAppendAllBytesAsync(path, bytes.AsMemory(), cancellationToken);
     }
 
-    /// <summary>Appends memory without copying it. I/O errors return false.</summary>
-    /// <param name="path">The destination file.</param>
-    /// <param name="bytes">The bytes; keep the memory valid until completion.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>True on success. Cancellation before opening the file throws; I/O cancellation returns false.<br/>
-    /// If the write fails, the original length of the file is restored where possible, so that the bytes can be appended again.</returns>
+    /// <summary>
+    /// Appends bytes to a file. The file is created if it does not exist, but its directory is not.
+    /// </summary>
+    /// <param name="path">The file path.</param>
+    /// <param name="bytes">The bytes to append. The memory is not copied, so do not change it until the task completes.</param>
+    /// <param name="cancellationToken">The token which cancels the operation.</param>
+    /// <returns><see langword="true"/> if all the bytes were appended; <see langword="false"/> if the operation failed or was canceled while writing.</returns>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is <see langword="null"/> or empty.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> had already been canceled.</exception>
+    /// <remarks>
+    /// If the write fails, the original length of the file is restored where possible, so the same bytes can be appended again.
+    /// </remarks>
     public static async Task<bool> TryAppendAllBytesAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -57,14 +70,11 @@ public static class PathHelper
     }
 
     /// <summary>
-    /// Creates a path from <paramref name="directory"/>.<br/>
-    /// If <paramref name="directory"/> is empty, returns <paramref name="baseDirectory"/>.<br/>
-    /// If <paramref name="directory"/> is an absolute path, returns <paramref name="directory"/>.<br/>
-    /// If <paramref name="directory"/> is a relative path, returns the path combined with <paramref name="baseDirectory"/> and <paramref name="directory"/>.
+    /// Combines a directory path with a base directory, unless it is rooted. The result is the same as that of <see cref="GetRootedDirectory(string, string)"/>.
     /// </summary>
-    /// <param name="baseDirectory">The base directory path.</param>
-    /// <param name="directory">The target directory path.</param>
-    /// <returns>The created path.</returns>
+    /// <param name="baseDirectory">The base directory.</param>
+    /// <param name="directory">The directory, which may be relative to <paramref name="baseDirectory"/>.</param>
+    /// <returns><paramref name="directory"/> if it is rooted, <paramref name="baseDirectory"/> if <paramref name="directory"/> is empty, or the combined path.</returns>
     public static string CombineDirectory(string baseDirectory, string directory)
     {
         if (string.IsNullOrEmpty(directory))
@@ -82,10 +92,10 @@ public static class PathHelper
     }
 
     /// <summary>
-    /// Creates the specified directory, including any parent directories (no exception will be thrown).
+    /// Creates a directory and its parent directories. Nothing happens if the directory already exists.
     /// </summary>
-    /// <param name="directory">Directory path.</param>
-    /// <returns>The created directory, or <see langword="null"/> if the operation failed.</returns>
+    /// <param name="directory">The directory path.</param>
+    /// <returns>The directory, or <see langword="null"/> if it could not be created.</returns>
     public static DirectoryInfo? TryCreateDirectory(string directory)
     {
         try
@@ -99,10 +109,10 @@ public static class PathHelper
     }
 
     /// <summary>
-    /// Deletes the specified file (no exception will be thrown).
+    /// Deletes a file.
     /// </summary>
-    /// <param name="file">File path.</param>
-    /// <returns><see langword="true"/>; File is successfully deleted.</returns>
+    /// <param name="file">The file path.</param>
+    /// <returns><see langword="true"/> if the file was deleted or did not exist; <see langword="false"/> if it could not be deleted, or its directory does not exist.</returns>
     public static bool TryDeleteFile(string file)
     {
         try
@@ -117,10 +127,10 @@ public static class PathHelper
     }
 
     /// <summary>
-    /// Deletes the specified directory recursively (no exception will be thrown).
+    /// Deletes a directory with all its files and subdirectories.
     /// </summary>
-    /// <param name="directory">Directory path.</param>
-    /// <returns><see langword="true"/>; Directory is successfully deleted.</returns>
+    /// <param name="directory">The directory path.</param>
+    /// <returns><see langword="true"/> if the directory was deleted; <see langword="false"/> if it could not be deleted completely, or did not exist.</returns>
     public static bool TryDeleteDirectory(string directory)
     {
         try
@@ -135,22 +145,20 @@ public static class PathHelper
     }
 
     /// <summary>
-    /// Gets the rooted directory path.<br/>
-    /// If the directory is rooted, it is returned as is; otherwise, the base directory and the directory path are combined.
+    /// Combines a directory path with a base directory, unless it is rooted.
     /// </summary>
-    /// <param name="baseDirectory">The base directory path.</param>
-    /// <param name="directory">Directory path.</param>
-    /// <returns>Rooted directory path.</returns>
+    /// <param name="baseDirectory">The base directory.</param>
+    /// <param name="directory">The directory, which may be relative to <paramref name="baseDirectory"/>.</param>
+    /// <returns><paramref name="directory"/> if it is rooted; otherwise, the combined path.</returns>
     public static string GetRootedDirectory(string baseDirectory, string directory)
         => GetRootedFile(baseDirectory, directory);
 
     /// <summary>
-    /// Gets the rooted file path.<br/>
-    /// If the file is rooted, it is returned as is; otherwise, the base directory and the file path are combined.
+    /// Combines a file path with a base directory, unless it is rooted.
     /// </summary>
-    /// <param name="baseDirectory">The base directory path.</param>
-    /// <param name="file">File path.</param>
-    /// <returns>Rooted file path.</returns>
+    /// <param name="baseDirectory">The base directory.</param>
+    /// <param name="file">The file path, which may be relative to <paramref name="baseDirectory"/>.</param>
+    /// <returns><paramref name="file"/> if it is rooted; otherwise, the combined path.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string GetRootedFile(string baseDirectory, string file)
     {
@@ -165,7 +173,7 @@ public static class PathHelper
     }
 
     /// <summary>
-    /// Gets a value indicating whether the process is running in a container.
+    /// Gets a value indicating whether the process runs in a container. The environment variable <c>DOTNET_RUNNING_IN_CONTAINER</c> and the file <c>/.dockerenv</c> are checked once.
     /// </summary>
     public static bool IsRunningInContainer { get; } = GetRunningInContainer();
 

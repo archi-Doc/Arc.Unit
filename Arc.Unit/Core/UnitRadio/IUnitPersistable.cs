@@ -5,28 +5,31 @@ using CrossChannel;
 namespace Arc.Unit;
 
 /// <summary>
-/// An interface for the persistence (load/save) process of unit objects.
+/// Implement this interface in a <see cref="UnitBase"/> class to load and save the data of the unit.
 /// </summary>
-/// <remarks>The caller chooses notification order and frequency; Arc.Unit does not enforce them.</remarks>
+/// <remarks>
+/// The units run concurrently, so do not rely on the result of another unit in the same notification.<br/>
+/// Implement the methods as <see langword="async"/>, or return a failed task to report an error. If a method throws before returning a task, the following units are not called.
+/// </remarks>
 [RadioService]
 public interface IUnitPersistable : IRadioService
 {
     /// <summary>
-    /// Performs the loading process for unit objects.<br/>
-    /// This method is called once, following <see cref="IUnitPreparable.PrepareAsync(UnitContext, CancellationToken)"/>.<br/>
-    /// Throw <see cref="Arc.Threading.PanicException"/> to abort the procedure.
+    /// Loads the data. This is called by <see cref="UnitContext.SendLoadAsync(CancellationToken)"/>, once after <see cref="IUnitPreparable.PrepareAsync(UnitContext, CancellationToken)"/>.
     /// </summary>
-    /// <param name="unitContext">the <see cref="UnitContext"/> associated with this operation.</param>
-    /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-    /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
+    /// <param name="unitContext">The context of the unit.</param>
+    /// <param name="cancellationToken">The token passed to <see cref="UnitContext.SendLoadAsync(CancellationToken)"/>.</param>
+    /// <returns>A task which completes when the data has been loaded. To abort the startup, throw an exception (e.g. <see cref="Arc.Threading.PanicException"/>), which is passed to the caller of <see cref="UnitContext.SendLoadAsync(CancellationToken)"/>.</returns>
     public Task LoadAsync(UnitContext unitContext, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Performs the saving process for unit objects.<br/>
-    /// This method is called after <see cref="IUnitExecutable.StartAsync(UnitContext, CancellationToken)"/> and may be called once or multiple times.<br/>
+    /// Saves the data. This is called by <see cref="UnitContext.SendSaveAsync(CancellationToken)"/>, usually after <see cref="IUnitExecutable.StopAsync(UnitContext, CancellationToken)"/>.
     /// </summary>
-    /// <param name="unitContext">the <see cref="UnitContext"/> associated with this operation.</param>
-    /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-    /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
+    /// <remarks>
+    /// It may be called multiple times, and also while the unit is running (e.g. periodically).
+    /// </remarks>
+    /// <param name="unitContext">The context of the unit.</param>
+    /// <param name="cancellationToken">The token passed to <see cref="UnitContext.SendSaveAsync(CancellationToken)"/>.</param>
+    /// <returns>A task which completes when the data has been saved.</returns>
     public Task SaveAsync(UnitContext unitContext, CancellationToken cancellationToken);
 }

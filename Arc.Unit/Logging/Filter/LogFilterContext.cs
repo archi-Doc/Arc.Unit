@@ -3,18 +3,18 @@
 namespace Arc.Unit;
 
 /// <summary>
-/// Represents the information passed to <see cref="ILogFilter.Filter(LogFilterContext)"/>.
+/// The information about a log which is passed to <see cref="ILogFilter.Filter(LogFilterContext)"/>. The message is not included.
 /// </summary>
 public readonly struct LogFilterContext : IEquatable<LogFilterContext>
 {
     /// <summary>
-    /// Initializes a new instance of the <see cref="LogFilterContext"/> struct.
+    /// Initializes a new instance of the <see cref="LogFilterContext"/> struct. <see cref="LogWriter"/> creates it, so applications need this constructor only to test a filter.
     /// </summary>
-    /// <param name="logService">The log service which created this context.</param>
-    /// <param name="logSourceType">The log source type (the category of the log).</param>
-    /// <param name="logLevel">The log level.</param>
-    /// <param name="eventId">The event id (0 if not specified).</param>
-    /// <param name="originalWriter">The writer which is going to be used if the filter does not change it.</param>
+    /// <param name="logService">The log service which writes the log.</param>
+    /// <param name="logSourceType">The log source.</param>
+    /// <param name="logLevel">The level.</param>
+    /// <param name="eventId">The event ID, or 0 if there is none.</param>
+    /// <param name="originalWriter">The writer which is used if the filter does not change it.</param>
     public LogFilterContext(ILogService logService, Type logSourceType, LogLevel logLevel, long eventId, LogWriter originalWriter)
     {
         this.LogService = logService;
@@ -25,27 +25,27 @@ public readonly struct LogFilterContext : IEquatable<LogFilterContext>
     }
 
     /// <summary>
-    /// The log service which created this context (use it to obtain another <see cref="LogWriter"/>).
+    /// The log service, which is used to get another writer.
     /// </summary>
     public readonly ILogService LogService;
 
     /// <summary>
-    /// The log source type (the category of the log).
+    /// The log source.
     /// </summary>
     public readonly Type LogSourceType;
 
     /// <summary>
-    /// The log level.
+    /// The level.
     /// </summary>
     public readonly LogLevel LogLevel;
 
     /// <summary>
-    /// The event id (0 if not specified).
+    /// The event ID, or 0 if it was not specified.
     /// </summary>
     public readonly long EventId;
 
     /// <summary>
-    /// The writer which is going to be used if the filter does not change it.
+    /// The writer selected by the resolvers. Return it to write the log normally.
     /// </summary>
     public readonly LogWriter OriginalWriter;
 
@@ -54,10 +54,10 @@ public readonly struct LogFilterContext : IEquatable<LogFilterContext>
         => obj is LogFilterContext other && this.Equals(other);
 
     /// <summary>
-    /// Determines whether the specified context has the same source, level, event id and writer.
+    /// Compares the source, the level, the event ID and the original writer.
     /// </summary>
     /// <param name="other">The context to compare with.</param>
-    /// <returns><see langword="true"/> if the contexts are equivalent.</returns>
+    /// <returns><see langword="true"/> if the contexts are equal.</returns>
     public bool Equals(LogFilterContext other)
         => this.LogSourceType == other.LogSourceType &&
         this.LogLevel == other.LogLevel &&
